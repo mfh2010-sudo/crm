@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { supabase } from "./supabase.js";
-import * as XLSX from "xlsx";
 
 const STAGES = [
   { id: "lead",            label: "Lead",            color: "#6B7FD4", bg: "#EEEDFE", text: "#3C3489" },
@@ -431,8 +430,8 @@ function MultiSelectPicker({ label: defaultLabel, options, selected, onChange, a
 // ── لوحة الفلاتر الموحّدة ──────────────────────────────────────────
 function FilterRow({ label, children }) {
   return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-      <span style={{ fontSize: 12, color: "#666", fontWeight: 600, flexShrink: 0 }}>{label}</span>
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 5 }}>
+      <span style={{ fontSize: 12, color: "#666", fontWeight: 600 }}>{label}</span>
       {children}
     </div>
   );
@@ -448,7 +447,7 @@ function FiltersPanel({
   activities, activityFilters, setActivityFilters,
   showDupes, setShowDupes, dupCount,
   dateField, setDateField, dateFrom, setDateFrom, dateTo, setDateTo,
-  activeCount, onClear,
+  activeCount, onClear, sortConfig, setSortConfig,
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
@@ -460,7 +459,7 @@ function FiltersPanel({
   }, [open]);
 
   return (
-    <div ref={ref} style={{ position: "relative" }}>
+    <div ref={ref}>
       <button onClick={() => setOpen(v => !v)}
         style={{ height: 36, padding: "0 14px", fontSize: 13, border: "1px solid #ddd", borderRadius: 8, cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontWeight: activeCount > 0 ? 700 : 500, background: activeCount > 0 ? "#EEEDFE" : "#fafafa", color: activeCount > 0 ? "#3C3489" : "#444" }}>
         🔍 فلاتر
@@ -468,10 +467,11 @@ function FiltersPanel({
         <span style={{ fontSize: 10, color: "#888" }}>▾</span>
       </button>
       {open && (
-        <div style={{ position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 60, background: "#fff", border: "1px solid #ddd", borderRadius: 12, boxShadow: "0 8px 24px rgba(0,0,0,.14)", padding: 16, width: 320 }}>
+        <div style={{ position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 60, background: "#fff", border: "1px solid #ddd", borderRadius: 12, boxShadow: "0 8px 24px rgba(0,0,0,.14)", padding: 16, width: "min(340px, 100%)", boxSizing: "border-box", maxHeight: "75vh", overflowY: "auto" }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <FilterRow label="المرحلة">
               <MultiSelectPicker label="كل المراحل" options={STAGES.map(s => ({ id: s.id, label: s.label, color: s.color, bg: s.bg, text: s.text }))} selected={stageFilters} onChange={setStageFilters} />
+              {stageFilters.length === 0 && <span style={{ fontSize: 11, color: "#999" }}>الافتراضي: بدون Closing و No Current Need</span>}
             </FilterRow>
             <FilterRow label="المجالات">
               <MultiSelectPicker label="كل المجالات" options={interests.map(i => ({ id: String(i.id), label: i.name, color: "#6B7FD4", bg: "#EEEDFE", text: "#3C3489" }))} selected={interestFilters} onChange={setInterestFilters} activeColor="#6B7FD4" activeBg="#EEEDFE" activeText="#3C3489" />
@@ -510,6 +510,18 @@ function FiltersPanel({
                 <input type="date" style={{ ...S.inputBase, flex: 1, height: 32, fontSize: 12 }} value={dateTo} onChange={e => setDateTo(e.target.value)} title="إلى تاريخ" />
               </div>
             )}
+            <FilterRow label="ترتيب الجدول">
+              <select style={{ ...S.inputBase, height: 34, fontSize: 12 }} value={`${sortConfig.key}:${sortConfig.dir}`}
+                onChange={e => { const [key, dir] = e.target.value.split(":"); setSortConfig({ key, dir }); }}>
+                <option value="created_at:desc">الأحدث إضافة</option>
+                <option value="created_at:asc">الأقدم إضافة</option>
+                <option value="updated_at:desc">آخر تعديل (الأحدث)</option>
+                <option value="updated_at:asc">آخر تعديل (الأقدم)</option>
+                <option value="alert_date:asc">التنبيه الأقرب</option>
+                <option value="name:asc">الاسم (أ ← ي)</option>
+                <option value="stage:asc">المرحلة</option>
+              </select>
+            </FilterRow>
             <FilterRow label="الأرقام المكررة">
               <button onClick={() => setShowDupes(v => !v)}
                 style={{ height: 32, padding: "0 10px", fontSize: 12, border: "1px solid #ddd", borderRadius: 8, cursor: "pointer", fontWeight: showDupes ? 700 : 400, background: showDupes ? "#FEE2E2" : "#fafafa", color: showDupes ? "#DC2626" : "#444" }}>
@@ -538,7 +550,7 @@ const ALERT_OPTIONS = [
 ];
 
 // ── قسم أكواد التفعيل داخل كارت العميل ──────────────────────────────
-function ActivationCodesSection({ lead, interests, leadInterestIds, bookNames, stockByBook, issuedCodes, onIssue, messages, projects }) {
+function ActivationCodesSection({ lead, interests, leadInterestIds, bookNames, stockByBook, issuedCodes, onIssue, messages, projects, codesReady }) {
   const leadBookNames = (leadInterestIds || [])
     .map(id => interests.find(i => i.id === id)?.name)
     .filter(n => n && bookNames.includes(n));
@@ -603,8 +615,8 @@ function ActivationCodesSection({ lead, interests, leadInterestIds, bookNames, s
           </select>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
             <input type="number" min={1} style={{ ...S.inputBase, width: 70, flexShrink: 0, textAlign: "center" }} value={qty} onChange={e => setQty(e.target.value)} />
-            <button type="button" style={{ ...S.btnPrimary, flex: 1, padding: "8px 14px", whiteSpace: "nowrap", opacity: busy || !book ? 0.6 : 1 }} disabled={busy || !book} onClick={handleIssue}>
-              {busy ? "..." : "إصدار"}
+            <button type="button" style={{ ...S.btnPrimary, flex: 1, padding: "8px 14px", whiteSpace: "nowrap", opacity: busy || !book ? 0.6 : 1 }} disabled={busy || !book || !codesReady} onClick={handleIssue}>
+              {busy ? "..." : !codesReady ? "جاري التحميل..." : "إصدار"}
             </button>
           </div>
         </div>
@@ -689,8 +701,10 @@ function ImportCodesModal({ book: initialBook, bookNames, saving, onImport, onCl
     if (!file) return;
     setFileName(file.name);
     const reader = new FileReader();
-    reader.onload = evt => {
+    reader.onload = async evt => {
       try {
+        const mod = await import("xlsx");
+        const XLSX = mod.read ? mod : mod.default;
         const wb = XLSX.read(evt.target.result, { type: "array" });
         const sheet = wb.Sheets[wb.SheetNames[0]];
         const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
@@ -861,14 +875,14 @@ function BulkSendModal({ leads, messages, projects, onStageAdvance, onDone, onCl
 }
 
 // ── Lead Modal ─────────────────────────────────────────────────────
-function LeadModal({ lead, messages, projects, interests, regions, jobs, specialties, activities, onQuickAddRegion, onQuickAddJob, onQuickAddSpecialty, onQuickAddActivity, onSave, onClose, loading, onManageInterests, onStageAdvance, bookNames, stockByBook, issuedCodes, onIssueCodes }) {
+function LeadModal({ lead, messages, projects, interests, regions, jobs, specialties, activities, onQuickAddRegion, onQuickAddJob, onQuickAddSpecialty, onQuickAddActivity, onSave, onClose, loading, onManageInterests, onStageAdvance, bookNames, stockByBook, issuedCodes, onIssueCodes, codesReady }) {
   const isEdit = !!lead?.id;
 
-  // تاريخ تنبيه تلقائي بعد أسبوع من اليوم للـ leads الجدد
+  // تاريخ تنبيه تلقائي بعد يومين من اليوم للـ leads الجدد (بالتوقيت المحلي)
   const defaultAlertDate = (() => {
     if (isEdit) return lead?.alert_date || "";
-    const d = new Date(); d.setDate(d.getDate() + 7);
-    return d.toISOString().split("T")[0];
+    const d = new Date(); d.setDate(d.getDate() + 2);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   })();
 
   const [form, setForm] = useState({
@@ -911,7 +925,10 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
       <Field label="اسم الشهرة" required><input style={S.inputBase} value={form.nickname} onChange={set("nickname")} placeholder="مثال: أ. محمد" /></Field>
       <Field label="رقم الموبايل" required><input style={S.inputBase} value={form.phone} onChange={set("phone")} placeholder="01x xxxx xxxx" /></Field>
       <Field label="المرحلة">
-        <select style={S.inputBase} value={form.stage} onChange={set("stage")}>
+        <select style={S.inputBase} value={form.stage} onChange={e => {
+          const v = e.target.value;
+          setForm(f => ({ ...f, stage: v, ...(v === "closing" && f.stage !== "closing" ? { alert_date: "", alert_time: "", alert_done: false } : {}) }));
+        }}>
           {STAGES.map(s => <option key={s.id} value={s.id}>{s.label}{s.hidden ? " ◉" : ""}</option>)}
         </select>
         {form.stage === "no_current_need" && (
@@ -953,7 +970,7 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
         <ActivationCodesSection
           lead={lead} interests={interests} leadInterestIds={form.interests}
           bookNames={bookNames} stockByBook={stockByBook}
-          issuedCodes={issuedCodes} onIssue={onIssueCodes}
+          issuedCodes={issuedCodes} onIssue={onIssueCodes} codesReady={codesReady}
           messages={messages} projects={projects} />
       )}
       <Field label="تعليق"><textarea style={{ ...S.inputBase, height: 60, resize: "vertical" }} value={form.comment} onChange={set("comment")} placeholder="اختياري" /></Field>
@@ -1129,10 +1146,10 @@ function MsgModal({ msg, projects, onSave, onClose, loading, onManageProjects })
   );
 }
 
-function HistoryModal({ lead, history, onClose }) {
+function HistoryModal({ lead, history, loading, onClose }) {
   return (
     <Modal title={`تاريخ ${lead.nickname || lead.name || lead.phone}`} onClose={onClose}>
-      {history.length === 0 ? <p style={{ color: "#aaa", fontSize: 13, textAlign: "center", padding: "1rem" }}>لا يوجد تاريخ بعد</p> : (
+      {loading && history.length === 0 ? <p style={{ color: "#aaa", fontSize: 13, textAlign: "center", padding: "1rem" }}>جاري التحميل...</p> : history.length === 0 ? <p style={{ color: "#aaa", fontSize: 13, textAlign: "center", padding: "1rem" }}>لا يوجد تاريخ بعد</p> : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {history.map((h, i) => { const si = stageInfo(h.stage); return (
             <div key={i} style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
@@ -1155,9 +1172,9 @@ function HistoryModal({ lead, history, onClose }) {
 
 function KanbanView({ leads, interests, dupPhones, onEdit, onDelete, onWA, onHistory, stageFilters, selectedIds, onToggleSelect }) {
   // الـ Kanban يعرض المراحل العادية دايماً + No Current Need لو اتحددت في الفلتر
-  const visibleStages = stageFilters.includes("no_current_need")
-    ? STAGES
-    : VISIBLE_STAGES;
+  const visibleStages = stageFilters.length === 0
+    ? VISIBLE_STAGES.filter(s => s.id !== "closing")
+    : stageFilters.includes("no_current_need") ? STAGES : VISIBLE_STAGES;
   return (
     <div style={{ overflowX: "auto", paddingBottom: 8 }}>
       <div style={{ display: "flex", gap: 10, minWidth: 1000 }}>
@@ -1255,11 +1272,10 @@ function TableView({ leads, interests, dupPhones, onEdit, onDelete, onWA, onHist
           <th style={th} onClick={() => onSort("stage")}>المرحلة<SortIcon k="stage" /></th>
           <th style={th} onClick={() => onSort("alert_date")}>تنبيه<SortIcon k="alert_date" /></th>
           <th style={th} onClick={() => onSort("created_at")}>تاريخ الإضافة<SortIcon k="created_at" /></th>
-          <th style={th} onClick={() => onSort("updated_at")}>آخر تعديل<SortIcon k="updated_at" /></th>
           <th style={{ ...th, cursor: "default" }}>إجراءات</th>
         </tr></thead>
         <tbody>
-          {sorted.length === 0 && <tr><td colSpan={11} style={{ ...td, textAlign: "center", color: "#ccc", padding: "2.5rem" }}>لا توجد نتائج</td></tr>}
+          {sorted.length === 0 && <tr><td colSpan={10} style={{ ...td, textAlign: "center", color: "#ccc", padding: "2.5rem" }}>لا توجد نتائج</td></tr>}
           {sorted.map(l => { const si = stageInfo(l.stage); return (
             <tr key={l.id} onMouseEnter={e => e.currentTarget.style.background = "#fafafa"} onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
               <td style={td}><input type="checkbox" checked={!!selectedIds?.has(l.id)} onChange={() => onToggleSelect?.(l.id)} style={{ cursor: "pointer" }} /></td>
@@ -1284,11 +1300,6 @@ function TableView({ leads, interests, dupPhones, onEdit, onDelete, onWA, onHist
               <td style={td}><AlertBadge date={l.alert_date} time={l.alert_time} note={l.alert_note} done={l.alert_done} /></td>
               <td style={{ ...td, fontSize: 12, color: "#888", whiteSpace: "nowrap" }}>
                 {l.created_at ? new Date(l.created_at).toLocaleDateString("ar-EG", { day: "numeric", month: "short", year: "numeric" }) : "—"}
-              </td>
-              <td style={{ ...td, fontSize: 12, color: "#888", whiteSpace: "nowrap" }}>
-                {l.updated_at && l.updated_at !== l.created_at
-                  ? new Date(l.updated_at).toLocaleDateString("ar-EG", { day: "numeric", month: "short", year: "numeric" })
-                  : "—"}
               </td>
               <td style={td}>
                 <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
@@ -1745,12 +1756,12 @@ function MsgsView({ messages, projects, onAdd, onEdit, onDelete, onManageProject
 }
 
 // ── Stats (filtered) ───────────────────────────────────────────────
-function StatsBar({ leads, messages, allLeads }) {
+function StatsBar({ leads, messages, allLeads, closingCount }) {
   const today = todayStr();
   const hiddenCount = allLeads.filter(l => l.stage === "no_current_need").length;
   const stats = [
     { label: "إجمالي Leads",   val: leads.length,                                    color: "#4F5BD5" },
-    { label: "Closing",         val: leads.filter(l => l.stage === "closing").length, color: "#3B6D11" },
+    { label: "Closing",         val: closingCount, color: "#3B6D11" },
     { label: "تنبيهات نشطة",  val: leads.filter(l => l.alert_date && l.alert_date >= today).length, color: "#BA7517" },
     { label: "متأخرة",          val: leads.filter(l => l.alert_date && l.alert_date < today).length, color: "#DC2626" },
   ];
@@ -1813,32 +1824,52 @@ export default function App() {
 
   const showToast = useCallback((msg, type = "success") => { setToast({ msg, type }); setTimeout(() => setToast(null), 3000); }, []);
 
+  // تحميل تدريجي: الجدول يظهر أول ما العملاء يوصلوا، وباقي البيانات تيجي في الخلفية
   useEffect(() => {
-    async function fetchAll() {
-      setLoading(true);
-      const [l, m, h, i, t, a, r, j, sp, av, ac, th] = await Promise.all([
-        supabase.from("leads").select("*").order("created_at", { ascending: false }),
-        supabase.from("messages").select("*").order("sort_order", { ascending: true }),
-        supabase.from("lead_history").select("*").order("created_at", { ascending: true }),
-        supabase.from("interests").select("*").order("name"),
-        supabase.from("tasks").select("*").order("created_at", { ascending: false }),
-        supabase.from("assignees").select("*").order("name"),
-        supabase.from("regions").select("*").order("name"),
-        supabase.from("jobs").select("*").order("name"),
-        supabase.from("specialties").select("*").order("name"),
-        supabase.from("activities").select("*").order("name"),
-        supabase.from("activation_codes").select("*").order("id", { ascending: true }),
-        supabase.from("stock_alert_thresholds").select("*"),
-      ]);
-      setLeads(l.data || []); setMessages(m.data || []); setHistory(h.data || []);
-      setInterests(i.data || []); setTasks(t.data || []);
-      setAssignees(a.data || []);
-      setRegions(r.data || []); setJobs(j.data || []); setSpecialties(sp.data || []); setActivities(av.data || []);
-      setActivationCodes(ac.data || []); setThresholds(th.data || []);
-      setLoading(false);
-    }
-    fetchAll();
+    let alive = true;
+    const load = (query, setter) => query.then(r => { if (alive) setter(r.data || []); });
+    setLoading(true);
+    supabase.from("leads").select("*").order("created_at", { ascending: false })
+      .then(r => { if (!alive) return; setLeads(r.data || []); setLoading(false); });
+    load(supabase.from("messages").select("*").order("sort_order", { ascending: true }), setMessages);
+    load(supabase.from("interests").select("*").order("name"), setInterests);
+    load(supabase.from("tasks").select("*").order("created_at", { ascending: false }), setTasks);
+    load(supabase.from("assignees").select("*").order("name"), setAssignees);
+    load(supabase.from("regions").select("*").order("name"), setRegions);
+    load(supabase.from("jobs").select("*").order("name"), setJobs);
+    load(supabase.from("specialties").select("*").order("name"), setSpecialties);
+    load(supabase.from("activities").select("*").order("name"), setActivities);
+    load(supabase.from("stock_alert_thresholds").select("*"), setThresholds);
+    return () => { alive = false; };
   }, []);
+
+  // ── تحميل كسول: أكواد التفعيل (لما تفتح تاب المخزون أو كارت عميل) ──
+  const [codesState, setCodesState] = useState("idle"); // idle | loading | ready
+  const loadCodes = useCallback(async () => {
+    setCodesState("loading");
+    const { data } = await supabase.from("activation_codes").select("*").order("id", { ascending: true });
+    setActivationCodes(data || []);
+    setCodesState("ready");
+  }, []);
+  useEffect(() => {
+    if (codesState === "idle" && (tab === "stock" || modal?.type === "edit-lead" || modal?.type === "import-codes")) loadCodes();
+  }, [codesState, tab, modal, loadCodes]);
+
+  // ── تحميل كسول: سجل تاريخ العميل (لما تفتح نافذة التاريخ) ──
+  const [historyLoading, setHistoryLoading] = useState(false);
+  useEffect(() => {
+    if (modal?.type !== "history" || !modal?.data?.id) return;
+    const id = modal.data.id;
+    let alive = true;
+    setHistoryLoading(true);
+    supabase.from("lead_history").select("*").eq("lead_id", id).order("created_at", { ascending: true })
+      .then(r => {
+        if (!alive) return;
+        setHistory(prev => [...prev.filter(h => h.lead_id !== id), ...(r.data || [])]);
+        setHistoryLoading(false);
+      });
+    return () => { alive = false; };
+  }, [modal]);
 
   // ── منبّه صوتي أثناء فتح الموقع ──────────────────────────────────
   const [alarmOn, setAlarmOn] = useState(() => { try { return localStorage.getItem("crm_alarm") === "1"; } catch { return false; } });
@@ -1891,19 +1922,14 @@ export default function App() {
     return new Set(Object.keys(counts).filter(p => counts[p] > 1));
   }, [leads]);
 
-  const filteredLeads = useMemo(() => {
+  const baseLeads = useMemo(() => {
     const today = todayStr();
     const tmrw = tomorrowStr();
     const eow = endOfWeekStr();
     return leads.filter(l => {
       const text = `${l.nickname || ""} ${l.name || ""} ${l.phone || ""} ${l.job || ""} ${l.specialty || ""} ${l.activity || ""} ${l.email || ""}`;
       if (q && !text.includes(q)) return false;
-      if (stageFilters.length > 0) {
-        if (!stageFilters.includes(l.stage)) return false;
-      } else {
-        // بدون فلتر محدد — أخفِ No Current Need تلقائياً
-        if (l.stage === "no_current_need") return false;
-      }
+      if (stageFilters.length > 0 && !stageFilters.includes(l.stage)) return false;
       if (interestFilters.length > 0 && !interestFilters.some(id => (l.interests || []).includes(Number(id)))) return false;
       if (regionFilters.length > 0 && !regionFilters.includes(l.region || "")) return false;
       if (jobFilters.length > 0 && !jobFilters.includes(l.job || "")) return false;
@@ -1924,14 +1950,12 @@ export default function App() {
         if (!matchAlert) return false;
       }
       if (dateField && dateFrom) {
-        if (l.stage === "no_current_need" && stageFilters.length === 0) return false;
         const val = dateField === "created_at"  ? (l.created_at  || "").substring(0, 10)
                   : dateField === "updated_at"  ? (l.updated_at  || "").substring(0, 10)
                   :                               (l.alert_date   || "");
         if (!val || val < dateFrom) return false;
       }
       if (dateField && dateTo) {
-        if (l.stage === "no_current_need" && stageFilters.length === 0) return false;
         const val = dateField === "created_at"  ? (l.created_at  || "").substring(0, 10)
                   : dateField === "updated_at"  ? (l.updated_at  || "").substring(0, 10)
                   :                               (l.alert_date   || "");
@@ -1940,6 +1964,11 @@ export default function App() {
       return true;
     });
   }, [leads, q, stageFilters, interestFilters, alertFilters, regionFilters, jobFilters, specialtyFilters, activityFilters, showDupes, dupPhones, dateField, dateFrom, dateTo]);
+
+  // الشاشة الافتراضية (بدون فلتر مرحلة): كل المراحل ما عدا Closing و No Current Need
+  const filteredLeads = useMemo(
+    () => stageFilters.length > 0 ? baseLeads : baseLeads.filter(l => l.stage !== "closing" && l.stage !== "no_current_need"),
+    [baseLeads, stageFilters]);
 
   const saveLead = useCallback(async (form, selectedMsg) => {
     setSaving(true);
@@ -2035,7 +2064,7 @@ export default function App() {
     const lead = leads.find(l => l.id === leadId);
     if (!lead || lead.stage === newStage) return;
     const { data } = await supabase.from("leads")
-      .update({ stage: newStage, updated_at: new Date().toISOString() })
+      .update({ stage: newStage, updated_at: new Date().toISOString(), ...(newStage === "closing" ? { alert_date: null, alert_time: null, alert_done: false } : {}) })
       .eq("id", leadId).select().single();
     if (data) {
       setLeads(prev => prev.map(l => l.id === leadId ? data : l));
@@ -2136,7 +2165,7 @@ export default function App() {
   const bulkEditField = useCallback(async (field, value) => {
     setSaving(true);
     const ids = Array.from(selectedIds);
-    const patch = { [field]: value };
+    const patch = { [field]: value, ...(field === "stage" && value === "closing" ? { alert_date: null, alert_time: null, alert_done: false } : {}) };
     const { error } = await supabase.from("leads").update(patch).in("id", ids);
     setSaving(false);
     if (error) { showToast("حدث خطأ أثناء التعديل الجماعي", "error"); return; }
@@ -2182,7 +2211,7 @@ export default function App() {
     if (error) { showToast("خطأ في الاستيراد", "error"); return; }
     // أعد تحميل المخزون كامل لضمان دقة العدّادات (upsert مع ignoreDuplicates لا يرجّع المكرر)
     const { data: all } = await supabase.from("activation_codes").select("*").order("id", { ascending: true });
-    setActivationCodes(all || []);
+    setActivationCodes(all || []); setCodesState("ready");
     const added = (data || []).length;
     showToast(`تم استيراد ${added} كود جديد ✓${added < clean.length ? ` (${clean.length - added} موجود مسبقاً)` : ""}`);
   }, [showToast]);
@@ -2274,7 +2303,7 @@ export default function App() {
         {loading ? <Spinner /> : (
           <>
             {/* Stats now use filteredLeads */}
-            <StatsBar leads={filteredLeads} messages={messages} allLeads={leads} />
+            <StatsBar leads={filteredLeads} messages={messages} allLeads={leads} closingCount={baseLeads.filter(l => l.stage === "closing").length} />
 
             <div style={{ display: "flex", gap: 6, marginBottom: 16, background: "#efefef", borderRadius: 10, padding: 4, width: "fit-content", maxWidth: "100%", overflowX: "auto" }}>
               {TABS.map(t => (
@@ -2286,7 +2315,7 @@ export default function App() {
             </div>
 
             {(tab === "kanban" || tab === "table") && (
-              <div style={{ marginBottom: 16, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <div style={{ marginBottom: 16, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", position: "relative" }}>
                 <input style={{ ...S.inputBase, flex: 1, minWidth: 160, maxWidth: 260, height: 36 }} value={q} onChange={e => setQ(e.target.value)} placeholder="ابحث بالاسم أو الموبايل..." />
                 <FiltersPanel
                   stageFilters={stageFilters} setStageFilters={setStageFilters}
@@ -2298,7 +2327,7 @@ export default function App() {
                   activities={activities} activityFilters={activityFilters} setActivityFilters={setActivityFilters}
                   showDupes={showDupes} setShowDupes={setShowDupes} dupCount={dupPhones.size}
                   dateField={dateField} setDateField={setDateField} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo}
-                  activeCount={activeFilterCount}
+                  activeCount={activeFilterCount} sortConfig={sortConfig} setSortConfig={setSortConfig}
                   onClear={() => { setQ(""); setStageFilters([]); setInterestFilters([]); setAlertFilters([]); setRegionFilters([]); setJobFilters([]); setSpecialtyFilters([]); setActivityFilters([]); setShowDupes(false); setDateField(""); setDateFrom(""); setDateTo(""); }}
                 />
                 {hasFilters && (
@@ -2323,7 +2352,8 @@ export default function App() {
             {tab === "table"    && <TableView  leads={filteredLeads} interests={interests} dupPhones={dupPhones} selectedIds={selectedIds} onToggleSelect={toggleSelect} onEdit={l => setModal({ type: "edit-lead", data: l })} onDelete={deleteLead} onWA={l => setModal({ type: "send-wa", data: l })} onHistory={l => setModal({ type: "history", data: l })} sortConfig={sortConfig} onSort={handleSort} />}
             {tab === "msgs"     && <MsgsView messages={messages} projects={interests} onAdd={() => setModal({ type: "add-msg" })} onEdit={m => setModal({ type: "edit-msg", data: m })} onDelete={deleteMsg} onManageProjects={() => setModal({ type: "manage-interests" })} onReorder={reorderMsgs} />}
             {tab === "tasks"    && <TasksView tasks={tasks} projects={interests} assignees={assignees} onAdd={() => setModal({ type: "add-task" })} onEdit={t => setModal({ type: "edit-task", data: t })} onDelete={deleteTask} onManageAssignees={() => setModal({ type: "manage-assignees" })} />}
-            {tab === "stock"    && <StockView bookNames={bookNames} stockByBook={stockByBook} thresholdFor={thresholdFor} onSetThreshold={setThreshold} onImport={book => setModal({ type: "import-codes", data: { book } })} onClearAvailable={clearAvailableCodes} />}
+            {tab === "stock"    && codesState !== "ready" && <Spinner />}
+            {tab === "stock"    && codesState === "ready" && <StockView bookNames={bookNames} stockByBook={stockByBook} thresholdFor={thresholdFor} onSetThreshold={setThreshold} onImport={book => setModal({ type: "import-codes", data: { book } })} onClearAvailable={clearAvailableCodes} />}
             {tab === "settings" && (
               <SettingsView
                 regions={regions} jobs={jobs} specialties={specialties} activities={activities}
@@ -2349,6 +2379,7 @@ export default function App() {
           onManageInterests={() => setModal({ type: "manage-interests" })}
           onStageAdvance={advanceStage}
           bookNames={bookNames} stockByBook={stockByBook}
+          codesReady={codesState === "ready"}
           issuedCodes={modal.data ? activationCodes.filter(c => c.lead_id === modal.data.id) : []}
           onIssueCodes={(book, qty) => issueCodes(modal.data, book, qty)} />
       )}
@@ -2357,7 +2388,7 @@ export default function App() {
         <MsgModal msg={modal.data} projects={interests} onSave={saveMsg} onClose={() => setModal(null)} loading={saving}
           onManageProjects={() => setModal({ type: "manage-interests" })} />
       )}
-      {modal?.type === "history" && <HistoryModal lead={modal.data} history={leadHistory} onClose={() => setModal(null)} />}
+      {modal?.type === "history" && <HistoryModal lead={modal.data} history={leadHistory} loading={historyLoading} onClose={() => setModal(null)} />}
       {(modal?.type === "add-task" || modal?.type === "edit-task") && (
         <TaskModal task={modal.data} projects={interests} assignees={assignees} onSave={saveTask} onClose={() => setModal(null)} loading={saving} />
       )}
