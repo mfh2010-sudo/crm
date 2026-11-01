@@ -362,6 +362,7 @@ function AlertBadge({ date, note, done, time }) {
 
   if (!info) return <span style={{ color: "#ccc" }}>—</span>;
   const hasNote = note && note.trim();
+  const shownNote = hasNote ? (note.trim().length > 160 ? note.trim().slice(0, 160) + "…" : note.trim()) : "";
   const bg = done ? "#f0f0f0" : info.bg;
   const color = done ? "#999" : info.color;
 
@@ -386,7 +387,7 @@ function AlertBadge({ date, note, done, time }) {
           padding: "7px 10px", borderRadius: 8, whiteSpace: "normal", width: 180,
           boxShadow: "0 4px 12px rgba(0,0,0,.25)",
         }}>
-          {note}
+          {shownNote}
           <span style={{ position: "absolute", top: "100%", right: 10, width: 0, height: 0, borderLeft: "5px solid transparent", borderRight: "5px solid transparent", borderTop: "5px solid #1a1a1a" }} />
         </span>
       )}
@@ -986,6 +987,8 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
 
   const filteredMsgs = projFilter ? messages.filter(m => String(m.project_id) === projFilter) : messages;
   const preview = selectedMsg ? buildMessage(selectedMsg.body, form) : "";
+  // آخر رسالة في المتابعة هي اللي بتظهر مكان الملاحظة القصيرة القديمة
+  const lastNote = (notes && notes.length ? notes[notes.length - 1].body : (isEdit ? lead?.last_note : form.firstNote)) || "";
 
   return (
     <Modal title={isEdit ? "تعديل العميل" : "إضافة Lead جديد"} onClose={onClose}>
@@ -1061,7 +1064,7 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
           issuedCodes={issuedCodes} onIssue={onIssueCodes} codesReady={codesReady}
           messages={messages} projects={projects} />
       )}
-      <Field label="تعليق"><textarea style={{ ...S.inputBase, height: 60, resize: "vertical" }} value={form.comment} onChange={set("comment")} placeholder="اختياري" /></Field>
+      <Field label="ملاحظات"><textarea style={{ ...S.inputBase, height: 60, resize: "vertical" }} value={form.comment} onChange={set("comment")} placeholder="اختياري" /></Field>
       <Field label="تاريخ التنبيه / المتابعة">
         <div style={{ display: "flex", gap: 8 }}>
           <input type="date" style={{ ...S.inputBase, flex: 1, minWidth: 0 }} value={form.alert_date} onChange={set("alert_date")} min={todayStr()} />
@@ -1069,10 +1072,8 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
         </div>
         {form.alert_date && (
           <>
-            <input style={{ ...S.inputBase, marginTop: 8 }} value={form.alert_note} onChange={set("alert_note")}
-              placeholder="ملاحظة قصيرة تظهر عند تمرير الماوس أو الضغط على التاريخ (اختياري)" />
-            <div style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 10 }}>
-              <AlertBadge date={form.alert_date} time={form.alert_time} note={form.alert_note} done={form.alert_done} />
+            <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 10 }}>
+              <AlertBadge date={form.alert_date} time={form.alert_time} note={lastNote} done={form.alert_done} />
               <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontSize: 12, color: "#555" }}>
                 <input type="checkbox" checked={!!form.alert_done}
                   onChange={e => setForm(f => ({ ...f, alert_done: e.target.checked }))}
@@ -1082,7 +1083,7 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
             </div>
             {form.alert_time && (
               <button type="button" style={{ ...S.btnSecondary, marginTop: 8, fontSize: 12 }}
-                onClick={() => downloadICS({ title: `متابعة: ${form.nickname || form.name || ""}`, date: form.alert_date, time: form.alert_time, note: [form.alert_note, form.phone && `موبايل: ${form.phone}`].filter(Boolean).join("\n") })}>
+                onClick={() => downloadICS({ title: `متابعة: ${form.nickname || form.name || ""}`, date: form.alert_date, time: form.alert_time, note: [lastNote, form.phone && `موبايل: ${form.phone}`].filter(Boolean).join("\n") })}>
                 📅 أضف لتقويم الموبايل (تذكير بصوت)
               </button>
             )}
@@ -1304,7 +1305,7 @@ function KanbanView({ leads, interests, dupPhones, onEdit, onDelete, onWA, onHis
                     <button style={{ ...S.btnSecondary, padding: "3px 7px", fontSize: 11, color: "#c00" }} onClick={e => { e.stopPropagation(); if (confirm("حذف؟")) onDelete(l.id); }}>🗑</button>
                   </div>
                   {l.comment && <div style={{ fontSize: 10, color: "#999", marginTop: 5, paddingTop: 4, borderTop: "1px solid #f0f0f0", fontStyle: "italic" }}>{l.comment.substring(0, 50)}{l.comment.length > 50 ? "…" : ""}</div>}
-                  {l.alert_date && <div style={{ marginTop: 4 }}><AlertBadge date={l.alert_date} time={l.alert_time} note={l.alert_note} done={l.alert_done} /></div>}
+                  {l.alert_date && <div style={{ marginTop: 4 }}><AlertBadge date={l.alert_date} time={l.alert_time} note={l.last_note} done={l.alert_done} /></div>}
                 </div>
               ))}
             </div>
@@ -1391,7 +1392,7 @@ function TableView({ leads, interests, dupPhones, onEdit, onDelete, onWA, onHist
                 </div>
               </td>
               <td style={td}><span style={{ fontSize: 11, padding: "3px 9px", borderRadius: 12, fontWeight: 700, background: si.bg, color: si.text }}>{si.label}</span></td>
-              <td style={td}><AlertBadge date={l.alert_date} time={l.alert_time} note={l.alert_note} done={l.alert_done} /></td>
+              <td style={td}><AlertBadge date={l.alert_date} time={l.alert_time} note={l.last_note} done={l.alert_done} /></td>
               <td style={{ ...td, fontSize: 12, color: "#888", whiteSpace: "nowrap" }}>
                 {l.created_at ? new Date(l.created_at).toLocaleDateString("ar-EG", { day: "numeric", month: "short", year: "numeric" }) : "—"}
               </td>
@@ -2121,7 +2122,7 @@ function CRMApp({ me, onSignOut }) {
         const key = `${kind}-${x.id}-${x.alert_date}-${x.alert_time}`;
         if (diff >= 0 && diff <= 10 && !firedRef.current.has(key)) {
           firedRef.current.add(key);
-          found.push({ key, time: x.alert_time, title: kind === "lead" ? `متابعة: ${x.nickname || x.name || x.phone}` : `مهمة: ${x.title}`, note: x.alert_note });
+          found.push({ key, time: x.alert_time, title: kind === "lead" ? `متابعة: ${x.nickname || x.name || x.phone}` : `مهمة: ${x.title}`, note: kind === "lead" ? x.last_note : x.alert_note });
         }
       });
       scan(dataRef.current.leads, "lead");
@@ -2205,7 +2206,7 @@ function CRMApp({ me, onSignOut }) {
       address:   form.address   || null,
       phone2: (form.phone2 || "").trim() || null,
       website: (form.website || "").trim() || null,
-      alert_date: form.alert_date || null, alert_time: form.alert_date ? (form.alert_time || null) : null, alert_note: form.alert_note || null,
+      alert_date: form.alert_date || null, alert_time: form.alert_date ? (form.alert_time || null) : null,
       alert_done: !!form.alert_done, interests: form.interests,
     };
     if (editing?.id) {
@@ -2226,7 +2227,8 @@ function CRMApp({ me, onSignOut }) {
       const { data: h0 } = await supabase.from("lead_history").insert({ lead_id: data.id, stage: initialStage, comment: form.comment }).select().single();
       if (h0) setHistory(prev => [...prev, h0]);
       if ((form.firstNote || "").trim()) {
-        await supabase.from("lead_notes").insert({ lead_id: data.id, body: form.firstNote.trim(), author_name: me.name });
+        const { error: noteErr } = await supabase.from("lead_notes").insert({ lead_id: data.id, body: form.firstNote.trim(), author_name: me.name });
+        if (!noteErr) setLeads(prev => prev.map(l => l.id === data.id ? { ...l, last_note: form.firstNote.trim() } : l));
       }
       const canAdvance = initialStage === "lead" || initialStage === "qualification";
       if (selectedMsg && !canAdvance) {
@@ -2259,14 +2261,17 @@ function CRMApp({ me, onSignOut }) {
     const { data, error } = await supabase.from("lead_notes").insert({ lead_id: leadId, body: text, author_name: me.name }).select().single();
     if (error) { showToast("تعذّر إضافة الرسالة", "error"); return false; }
     setNotes(prev => [...prev, data]);
+    setLeads(prev => prev.map(l => l.id === leadId ? { ...l, last_note: data.body } : l));
     return true;
   }, [me.name, showToast]);
 
-  const deleteNote = useCallback(async (id) => {
+  const deleteNote = useCallback(async (leadId, id) => {
     const { error } = await supabase.from("lead_notes").delete().eq("id", id);
     if (error) { showToast("تعذّر الحذف", "error"); return; }
-    setNotes(prev => prev.filter(n => n.id !== id));
-  }, [showToast]);
+    const remaining = notes.filter(n => n.id !== id);
+    setNotes(remaining);
+    setLeads(prev => prev.map(l => l.id === leadId ? { ...l, last_note: remaining.length ? remaining[remaining.length - 1].body : null } : l));
+  }, [showToast, notes]);
 
   const savePinned = useCallback(async (snap) => {
     const { error } = await supabase.from("user_prefs").upsert({ user_id: me.id, pinned_filters: snap, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
@@ -2648,7 +2653,7 @@ function CRMApp({ me, onSignOut }) {
           onSave={saveLead} onClose={() => setModal(null)} loading={saving}
           onManageInterests={isAdmin ? () => setModal({ type: "manage-interests" }) : undefined}
           me={me} owners={isAdmin ? profiles : null} notes={notes} notesLoading={notesLoading}
-          onAddNote={text => addNote(modal.data.id, text)} onDeleteNote={deleteNote}
+          onAddNote={text => addNote(modal.data.id, text)} onDeleteNote={id => deleteNote(modal.data.id, id)}
           onStageAdvance={advanceStage}
           bookNames={bookNames} stockByBook={stockByBook}
           codesReady={codesLoadedFor === modal.data?.id}
