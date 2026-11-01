@@ -115,6 +115,27 @@ function playAlarm() {
   try { navigator.vibrate?.([300, 150, 300]); } catch {}
 }
 
+const USERNAME_DOMAIN = "crm.herotec.net";
+const PW_KEY = "crm_last_password_login";
+const PW_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+function toEmail(u) { const v = (u || "").trim().toLowerCase(); return v.includes("@") ? v : `${v}@${USERNAME_DOMAIN}`; }
+function pwExpired() {
+  try {
+    const t = Number(localStorage.getItem(PW_KEY));
+    if (!t) { localStorage.setItem(PW_KEY, String(Date.now())); return false; }
+    return Date.now() - t > PW_MAX_AGE_MS;
+  } catch { return false; }
+}
+function stableStr(v) {
+  if (Array.isArray(v)) return "[" + v.map(stableStr).join(",") + "]";
+  if (v && typeof v === "object") return "{" + Object.keys(v).sort().map(k => JSON.stringify(k) + ":" + stableStr(v[k])).join(",") + "}";
+  return JSON.stringify(v === undefined ? null : v);
+}
+function userTaskPayload(p) {
+  const { report, status, alert_note, alert_date, alert_time, alert_done } = p;
+  return { report, status, alert_note, alert_date, alert_time, alert_done };
+}
+
 function openWhatsAppRaw(phone, text) {
   const clean = (phone || "").replace(/[^\d+]/g, "");
   const num = clean.startsWith("0") ? "2" + clean.substring(1) : clean;
@@ -213,7 +234,7 @@ function InterestPicker({ interests, selected, onChange, onManage }) {
           );
         })}
       </div>
-      <button type="button" onClick={onManage} style={{ fontSize: 11, color: "#4F5BD5", background: "none", border: "none", cursor: "pointer", textDecoration: "underline", padding: 0 }}>+ إدارة الكتب / المجالات</button>
+      {onManage && <button type="button" onClick={onManage} style={{ fontSize: 11, color: "#4F5BD5", background: "none", border: "none", cursor: "pointer", textDecoration: "underline", padding: 0 }}>+ إدارة الكتب / المجالات</button>}
     </div>
   );
 }
@@ -273,9 +294,44 @@ function LookupManagerCard({ title, items, onAdd, onDelete, saving, showColor, o
   );
 }
 
-function SettingsView({ regions, jobs, specialties, activities, interests, assignees, saving, onAddLookup, onDeleteLookup, onUpdateInterestColor, onAddAssignee, onDeleteAssignee }) {
+function UsersCard({ profiles, assignees, meId, onUpdate }) {
+  const sel = { ...S.inputBase, height: 34, fontSize: 12 };
+  return (
+    <div style={{ background: "#fff", border: "1px solid #eee", borderRadius: 12, padding: 16, gridColumn: "1 / -1" }}>
+      <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6, color: "#1a1a1a" }}>المستخدمين والصلاحيات</h4>
+      <div style={{ fontSize: 11, color: "#888", lineHeight: 1.7, marginBottom: 12 }}>
+        لإضافة مستخدم جديد: Supabase ← Authentication ← Users ← Add user، والبريد بالشكل <b style={{ direction: "ltr", display: "inline-block" }}>username@crm.herotec.net</b> مع تفعيل Auto Confirm. بعدها هيظهر هنا تلقائياً.
+        "ربط بمنفّذ مهام" بيحدد المهام اللي بتظهر للمستخدم في تاب المهام.
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {profiles.length === 0 && <div style={{ fontSize: 12, color: "#aaa" }}>لا يوجد مستخدمين</div>}
+        {profiles.map(p => (
+          <div key={p.id} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8, alignItems: "end", background: "#fafafa", border: "1px solid #eee", borderRadius: 10, padding: 10 }}>
+            <div>
+              <div style={{ fontSize: 11, color: "#999", direction: "ltr", textAlign: "right", marginBottom: 3 }}>{p.username}{p.id === meId ? " (أنت)" : ""}</div>
+              <input style={sel} defaultValue={p.display_name || ""} placeholder="اسم العرض"
+                onBlur={e => { const v = e.target.value.trim(); if (v !== (p.display_name || "")) onUpdate(p.id, { display_name: v || null }); }} />
+            </div>
+            <select style={sel} value={p.role} disabled={p.id === meId} title={p.id === meId ? "لا يمكن تغيير صلاحيتك أنت" : ""}
+              onChange={e => onUpdate(p.id, { role: e.target.value })}>
+              <option value="user">مستخدم عادي</option>
+              <option value="admin">أدمن</option>
+            </select>
+            <select style={sel} value={p.assignee_id ?? ""} onChange={e => onUpdate(p.id, { assignee_id: e.target.value ? Number(e.target.value) : null })}>
+              <option value="">بدون ربط بمنفّذ مهام</option>
+              {assignees.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SettingsView({ regions, jobs, specialties, activities, interests, assignees, saving, onAddLookup, onDeleteLookup, onUpdateInterestColor, onAddAssignee, onDeleteAssignee, profiles, meId, onUpdateProfile }) {
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(270px, 1fr))", gap: 16 }}>
+      <UsersCard profiles={profiles} assignees={assignees} meId={meId} onUpdate={onUpdateProfile} />
       <LookupManagerCard title="المناطق" items={regions} saving={saving}
         onAdd={n => onAddLookup("regions", n)} onDelete={id => onDeleteLookup("regions", id)} />
       <LookupManagerCard title="الوظائف" items={jobs} saving={saving}
@@ -445,6 +501,7 @@ function FiltersPanel({
   jobs, jobFilters, setJobFilters,
   specialties, specialtyFilters, setSpecialtyFilters,
   activities, activityFilters, setActivityFilters,
+  owners, ownerFilters, setOwnerFilters,
   showDupes, setShowDupes, dupCount,
   dateField, setDateField, dateFrom, setDateFrom, dateTo, setDateTo,
   activeCount, onClear, sortConfig, setSortConfig,
@@ -493,6 +550,13 @@ function FiltersPanel({
             {activities.length > 0 && (
               <FilterRow label="نشاط الشركة">
                 <MultiSelectPicker label="كل الأنشطة" options={activities.map(a => ({ id: a.name, label: a.name, color: "#D4537E", bg: "#FCE7EF", text: "#831843" }))} selected={activityFilters} onChange={setActivityFilters} activeColor="#D4537E" activeBg="#FCE7EF" activeText="#831843" />
+              </FilterRow>
+            )}
+            {owners && owners.length > 0 && (
+              <FilterRow label="المسؤول">
+                <MultiSelectPicker label="كل المستخدمين"
+                  options={[...owners.map(o => ({ id: o.id, label: o.display_name || o.username, color: "#0F766E", bg: "#CCFBF1", text: "#134E4A" })), { id: "__none", label: "غير معيّن", color: "#9CA3AF", bg: "#F3F4F6", text: "#374151" }]}
+                  selected={ownerFilters} onChange={setOwnerFilters} activeColor="#0F766E" activeBg="#CCFBF1" activeText="#134E4A" />
               </FilterRow>
             )}
             <FilterRow label="التاريخ">
@@ -760,8 +824,9 @@ const BULK_EDIT_FIELDS = [
   { id: "activity",  label: "نشاط الشركة" },
 ];
 
-function BulkEditModal({ leads, regions, jobs, specialties, activities, saving, onApply, onClose }) {
-  const [field, setField] = useState("stage");
+function BulkEditModal({ leads, regions, jobs, specialties, activities, owners, initialField, saving, onApply, onClose }) {
+  const [field, setField] = useState(initialField || "stage");
+  const fields = owners ? [...BULK_EDIT_FIELDS, { id: "owner_id", label: "المسؤول (تعيين لمستخدم)" }] : BULK_EDIT_FIELDS;
   const [value, setValue] = useState("");
 
   function handleField(f) { setField(f); setValue(""); }
@@ -771,13 +836,14 @@ function BulkEditModal({ leads, regions, jobs, specialties, activities, saving, 
     field === "region"    ? regions.map(r => ({ id: r.name, label: r.name })) :
     field === "job"       ? jobs.map(j => ({ id: j.name, label: j.name })) :
     field === "specialty" ? specialties.map(s => ({ id: s.name, label: s.name })) :
+                             field === "owner_id" ? (owners || []).map(o => ({ id: o.id, label: o.display_name || o.username })) :
                              activities.map(a => ({ id: a.name, label: a.name }));
 
   return (
     <Modal title={`تعديل جماعي — ${leads.length} عميل`} onClose={onClose}>
       <Field label="الحقل المطلوب تعديله">
         <select style={S.inputBase} value={field} onChange={e => handleField(e.target.value)}>
-          {BULK_EDIT_FIELDS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+          {fields.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
         </select>
       </Field>
       <Field label="القيمة الجديدة">
@@ -875,7 +941,7 @@ function BulkSendModal({ leads, messages, projects, onStageAdvance, onDone, onCl
 }
 
 // ── Lead Modal ─────────────────────────────────────────────────────
-function LeadModal({ lead, messages, projects, interests, regions, jobs, specialties, activities, onQuickAddRegion, onQuickAddJob, onQuickAddSpecialty, onQuickAddActivity, onSave, onClose, loading, onManageInterests, onStageAdvance, bookNames, stockByBook, issuedCodes, onIssueCodes, codesReady }) {
+function LeadModal({ lead, messages, projects, interests, regions, jobs, specialties, activities, onQuickAddRegion, onQuickAddJob, onQuickAddSpecialty, onQuickAddActivity, onSave, onClose, loading, onManageInterests, onStageAdvance, bookNames, stockByBook, issuedCodes, onIssueCodes, codesReady, me, owners, notes, notesLoading, onAddNote, onDeleteNote }) {
   const isEdit = !!lead?.id;
 
   // تاريخ تنبيه تلقائي بعد يومين من اليوم للـ leads الجدد (بالتوقيت المحلي)
@@ -896,8 +962,10 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
     company:   lead?.company   || "",
     region:    lead?.region    || "",
     address:   lead?.address   || "",
-    followup1: lead?.followup1 || "",
-    followup2: lead?.followup2 || "",
+    phone2:    lead?.phone2    || "",
+    website:   lead?.website   || "",
+    owner_id:  lead ? (lead.owner_id || "") : (me?.id || ""),
+    firstNote: "",
     stage:     lead?.stage     || "lead",
     comment:   lead?.comment   || "",
     alert_date: defaultAlertDate,
@@ -911,9 +979,9 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
   const [projFilter, setProjFilter] = useState("");
   const set = k => e => setForm(f => ({ ...f, [k]: e.target.value }));
 
-  function handleSave() {
+  function handleSave(noSend) {
     if (!form.nickname.trim() || !form.phone.trim()) { alert("اسم الشهرة ورقم الموبايل مطلوبين"); return; }
-    onSave(form, selectedMsg);
+    onSave(form, noSend === true ? null : selectedMsg);
   }
 
   const filteredMsgs = projFilter ? messages.filter(m => String(m.project_id) === projFilter) : messages;
@@ -924,6 +992,15 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
       {/* ── بيانات أساسية ── */}
       <Field label="اسم الشهرة" required><input style={S.inputBase} value={form.nickname} onChange={set("nickname")} placeholder="مثال: أ. محمد" /></Field>
       <Field label="رقم الموبايل" required><input style={S.inputBase} value={form.phone} onChange={set("phone")} placeholder="01x xxxx xxxx" /></Field>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+        <Field label="رقم تاني"><input style={{ ...S.inputBase, direction: "ltr", textAlign: "right" }} value={form.phone2} onChange={set("phone2")} placeholder="اختياري" /></Field>
+        <Field label="الموقع الإلكتروني">
+          <input style={{ ...S.inputBase, direction: "ltr", textAlign: "right" }} value={form.website} onChange={set("website")} placeholder="example.com" />
+          {form.website.trim() && (
+            <a href={/^https?:\/\//i.test(form.website.trim()) ? form.website.trim() : "https://" + form.website.trim()} target="_blank" rel="noopener noreferrer" style={{ fontSize: 11, color: "#4F5BD5" }}>فتح الموقع ↗</a>
+          )}
+        </Field>
+      </div>
       <Field label="المرحلة">
         <select style={S.inputBase} value={form.stage} onChange={e => {
           const v = e.target.value;
@@ -937,6 +1014,14 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
           </div>
         )}
       </Field>
+      {owners && (
+        <Field label="المسؤول عن العميل">
+          <select style={S.inputBase} value={form.owner_id} onChange={set("owner_id")}>
+            <option value="">غير معيّن</option>
+            {owners.map(o => <option key={o.id} value={o.id}>{o.display_name || o.username}</option>)}
+          </select>
+        </Field>
+      )}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
         <Field label="الاسم الكامل"><input style={S.inputBase} value={form.name} onChange={set("name")} placeholder="اختياري" /></Field>
         <Field label="البريد الإلكتروني"><input type="email" style={{ ...S.inputBase, direction: "ltr", textAlign: "right" }} value={form.email} onChange={set("email")} placeholder="name@example.com" /></Field>
@@ -959,10 +1044,13 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
         </Field>
       </div>
       <Field label="العنوان"><input style={S.inputBase} value={form.address} onChange={set("address")} placeholder="اختياري" /></Field>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-        <Field label="متابعة 1"><input style={S.inputBase} value={form.followup1} onChange={set("followup1")} placeholder="ملاحظة متابعة" /></Field>
-        <Field label="متابعة 2"><input style={S.inputBase} value={form.followup2} onChange={set("followup2")} placeholder="ملاحظة متابعة" /></Field>
-      </div>
+      <Field label="المتابعة">
+        {isEdit ? (
+          <NotesChat notes={notes || []} loading={notesLoading} meId={me?.id} isAdmin={me?.role === "admin"} onAdd={onAddNote} onDelete={onDeleteNote} />
+        ) : (
+          <textarea style={{ ...S.inputBase, height: 60, resize: "vertical" }} value={form.firstNote} onChange={set("firstNote")} placeholder="أول متابعة (اختياري) — هتظهر في المحادثة بعد الحفظ" />
+        )}
+      </Field>
       <Field label="مجالات الاهتمام">
         <InterestPicker interests={interests} selected={form.interests} onChange={v => setForm(f => ({ ...f, interests: v }))} onManage={onManageInterests} />
       </Field>
@@ -1053,9 +1141,12 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
           )}
         </div>
       )}
-      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 12 }}>
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 12, flexWrap: "wrap" }}>
         <button style={S.btnSecondary} onClick={onClose}>إلغاء</button>
-        <button style={{ ...S.btnPrimary, opacity: loading ? 0.7 : 1 }} onClick={handleSave} disabled={loading}>
+        {!isEdit && selectedMsg && (
+          <button style={{ ...S.btnSecondary, opacity: loading ? 0.7 : 1 }} onClick={() => handleSave(true)} disabled={loading}>💾 حفظ بدون إرسال</button>
+        )}
+        <button style={{ ...S.btnPrimary, opacity: loading ? 0.7 : 1 }} onClick={() => handleSave()} disabled={loading}>
           {loading ? "جاري الحفظ..." : isEdit ? "حفظ التعديلات" : selectedMsg ? "حفظ وإرسال WhatsApp" : "حفظ"}
         </button>
       </div>
@@ -1224,7 +1315,7 @@ function KanbanView({ leads, interests, dupPhones, onEdit, onDelete, onWA, onHis
   );
 }
 
-function TableView({ leads, interests, dupPhones, onEdit, onDelete, onWA, onHistory, sortConfig, onSort, selectedIds, onToggleSelect }) {
+function TableView({ leads, interests, dupPhones, onEdit, onDelete, onWA, onHistory, sortConfig, onSort, selectedIds, onToggleSelect, showOwner, ownerNames }) {
   const sorted = useMemo(() => {
     const arr = [...leads];
     if (sortConfig.key === "alert_date") return arr.sort((a, b) => {
@@ -1266,6 +1357,7 @@ function TableView({ leads, interests, dupPhones, onEdit, onDelete, onWA, onHist
           <th style={{ ...th, cursor: "default" }}></th>
           <th style={th} onClick={() => onSort("name")}>الاسم الكامل<SortIcon k="name" /></th>
           <th style={{ ...th, cursor: "default" }}>الموبايل</th>
+          {showOwner && <th style={{ ...th, cursor: "default" }}>المسؤول</th>}
           <th style={{ ...th, cursor: "default" }}>الوظيفة</th>
           <th style={{ ...th, cursor: "default" }}>النشاط</th>
           <th style={{ ...th, cursor: "default" }}>مجالات الاهتمام</th>
@@ -1275,7 +1367,7 @@ function TableView({ leads, interests, dupPhones, onEdit, onDelete, onWA, onHist
           <th style={{ ...th, cursor: "default" }}>إجراءات</th>
         </tr></thead>
         <tbody>
-          {sorted.length === 0 && <tr><td colSpan={10} style={{ ...td, textAlign: "center", color: "#ccc", padding: "2.5rem" }}>لا توجد نتائج</td></tr>}
+          {sorted.length === 0 && <tr><td colSpan={showOwner ? 11 : 10} style={{ ...td, textAlign: "center", color: "#ccc", padding: "2.5rem" }}>لا توجد نتائج</td></tr>}
           {sorted.map(l => { const si = stageInfo(l.stage); return (
             <tr key={l.id} onMouseEnter={e => e.currentTarget.style.background = "#fafafa"} onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
               <td style={td}><input type="checkbox" checked={!!selectedIds?.has(l.id)} onChange={() => onToggleSelect?.(l.id)} style={{ cursor: "pointer" }} /></td>
@@ -1287,7 +1379,9 @@ function TableView({ leads, interests, dupPhones, onEdit, onDelete, onWA, onHist
                   )}
                   {l.phone}
                 </div>
+                {l.phone2 && <div style={{ fontSize: 11, color: "#999", marginTop: 2 }}>{l.phone2}</div>}
               </td>
+              {showOwner && <td style={{ ...td, fontSize: 12, color: "#0F766E", whiteSpace: "nowrap" }}>{ownerNames?.[l.owner_id] || "—"}</td>}
               <td style={{ ...td, color: "#666" }}>{l.job ? (l.specialty ? `${l.job} — ${l.specialty}` : l.job) : "—"}</td>
               <td style={{ ...td, color: "#666" }}>{l.activity || "—"}</td>
               <td style={td}>
@@ -1342,7 +1436,7 @@ function TaskBadge({ val, items }) {
   return <span style={{ fontSize: 11, padding: "3px 9px", borderRadius: 12, fontWeight: 700, background: info.bg, color: info.color, whiteSpace: "nowrap" }}>{info.label}</span>;
 }
 
-function TaskModal({ task, projects, assignees, onSave, onClose, loading }) {
+function TaskModal({ task, projects, assignees, onSave, onClose, loading, restricted }) {
   const [form, setForm] = useState({
     title:       task?.title       || "",
     project_id:  task?.project_id  ? String(task.project_id) : "",
@@ -1372,30 +1466,30 @@ function TaskModal({ task, projects, assignees, onSave, onClose, loading }) {
           </select>
         </Field>
         <Field label="الأولوية">
-          <select style={S.inputBase} value={form.priority} onChange={set("priority")}>
+          <select style={S.inputBase} disabled={restricted} value={form.priority} onChange={set("priority")}>
             {TASK_PRIORITIES.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
           </select>
         </Field>
       </div>
       <Field label="اسم المهمة" required>
-        <input style={S.inputBase} value={form.title} onChange={set("title")} placeholder="اسم المهمة..." />
+        <input style={S.inputBase} disabled={restricted} value={form.title} onChange={set("title")} placeholder="اسم المهمة..." />
       </Field>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
         <Field label="المشروع">
-          <select style={S.inputBase} value={form.project_id} onChange={set("project_id")}>
+          <select style={S.inputBase} disabled={restricted} value={form.project_id} onChange={set("project_id")}>
             <option value="">بدون مشروع</option>
             {projects.map(p => <option key={p.id} value={String(p.id)}>{p.name}</option>)}
           </select>
         </Field>
         <Field label="المنفذ">
-          <select style={S.inputBase} value={form.assignee_id} onChange={set("assignee_id")}>
+          <select style={S.inputBase} disabled={restricted} value={form.assignee_id} onChange={set("assignee_id")}>
             <option value="">غير محدد</option>
             {assignees.map(a => <option key={a.id} value={String(a.id)}>{a.name}</option>)}
           </select>
         </Field>
       </div>
       <Field label="الوصف">
-        <textarea style={{ ...S.inputBase, height: 70, resize: "vertical" }} value={form.description} onChange={set("description")} placeholder="تفاصيل المهمة..." />
+        <textarea style={{ ...S.inputBase, height: 70, resize: "vertical" }} disabled={restricted} value={form.description} onChange={set("description")} placeholder="تفاصيل المهمة..." />
       </Field>
       <Field label="تقرير المنفذ">
         <textarea style={{ ...S.inputBase, height: 70, resize: "vertical" }} value={form.report} onChange={set("report")} placeholder="تقرير أو ملاحظات المنفذ..." />
@@ -1437,7 +1531,7 @@ function TaskModal({ task, projects, assignees, onSave, onClose, loading }) {
 }
 
 // ── Tasks View ─────────────────────────────────────────────────────
-function TasksView({ tasks, projects, assignees, onAdd, onEdit, onDelete, onManageAssignees }) {
+function TasksView({ tasks, projects, assignees, onAdd, onEdit, onDelete, onManageAssignees, readOnly }) {
   const [projFilter,     setProjFilter]     = useState("");
   const [assigneeFilter, setAssigneeFilter] = useState("");
   const [statusFilters,  setStatusFilters]  = useState([]);
@@ -1525,9 +1619,9 @@ function TasksView({ tasks, projects, assignees, onAdd, onEdit, onDelete, onMana
             {TASK_PRIORITIES.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
           </select>
           {hasFilters && <button style={{ ...S.btnSecondary, height: 36, padding: "0 12px", fontSize: 12 }} onClick={clearFilters}>مسح الفلاتر</button>}
-          <button style={{ ...S.btnSecondary, height: 36, padding: "0 12px", fontSize: 12 }} onClick={onManageAssignees}>إدارة المنفذين</button>
+          {!readOnly && <button style={{ ...S.btnSecondary, height: 36, padding: "0 12px", fontSize: 12 }} onClick={onManageAssignees}>إدارة المنفذين</button>}
         </div>
-        <button style={S.btnPrimary} onClick={onAdd}>+ مهمة جديدة</button>
+        {!readOnly && <button style={S.btnPrimary} onClick={onAdd}>+ مهمة جديدة</button>}
       </div>
       {/* Toolbar row 2 — date filter */}
       <div style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap", alignItems: "center" }}>
@@ -1627,8 +1721,8 @@ function TasksView({ tasks, projects, assignees, onAdd, onEdit, onDelete, onMana
                   <td style={td}><AlertBadge date={t.alert_date} time={t.alert_time} note={t.alert_note} done={t.alert_done} /></td>
                   <td style={td}>
                     <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
-                      <button style={{ ...S.btnSecondary, padding: "4px 9px", fontSize: 12 }} onClick={() => onEdit(t)}>تعديل</button>
-                      <button style={{ ...S.btnSecondary, padding: "4px 9px", fontSize: 12, color: "#c00" }} onClick={() => { if (confirm("حذف المهمة؟")) onDelete(t.id); }}>حذف</button>
+                      <button style={{ ...S.btnSecondary, padding: "4px 9px", fontSize: 12 }} onClick={() => onEdit(t)}>{readOnly ? "تحديث" : "تعديل"}</button>
+                      {!readOnly && <button style={{ ...S.btnSecondary, padding: "4px 9px", fontSize: 12, color: "#c00" }} onClick={() => { if (confirm("حذف المهمة؟")) onDelete(t.id); }}>حذف</button>}
                     </div>
                   </td>
                 </tr>
@@ -1642,7 +1736,7 @@ function TasksView({ tasks, projects, assignees, onAdd, onEdit, onDelete, onMana
 }
 
 
-function MsgsView({ messages, projects, onAdd, onEdit, onDelete, onManageProjects, onReorder }) {
+function MsgsView({ messages, projects, onAdd, onEdit, onDelete, onManageProjects, onReorder, readOnly }) {
   const [projFilter, setProjFilter] = useState("");
   const [dragIdx, setDragIdx] = useState(null);
   const [overIdx, setOverIdx] = useState(null);
@@ -1698,15 +1792,17 @@ function MsgsView({ messages, projects, onAdd, onEdit, onDelete, onManageProject
             <option value="">كل المشروعات</option>
             {projects.map(p => <option key={p.id} value={String(p.id)}>{p.name}</option>)}
           </select>
-          <button style={S.btnSecondary} onClick={onManageProjects}>إدارة الكتب / المجالات</button>
+          {!readOnly && <button style={S.btnSecondary} onClick={onManageProjects}>إدارة الكتب / المجالات</button>}
         </div>
-        <button style={S.btnPrimary} onClick={onAdd}>+ رسالة جديدة</button>
+        {!readOnly && <button style={S.btnPrimary} onClick={onAdd}>+ رسالة جديدة</button>}
       </div>
 
       {/* hint */}
-      <div style={{ fontSize: 11, color: "#999", marginBottom: 10, display: "flex", alignItems: "center", gap: 5 }}>
-        <span>⠿</span> اسحب البطاقات لإعادة الترتيب — يُحفظ تلقائياً
-      </div>
+      {!readOnly && (
+        <div style={{ fontSize: 11, color: "#999", marginBottom: 10, display: "flex", alignItems: "center", gap: 5 }}>
+          <span>⠿</span> اسحب البطاقات لإعادة الترتيب — يُحفظ تلقائياً
+        </div>
+      )}
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 14 }}>
         {filtered.length === 0 && <div style={{ color: "#aaa", fontSize: 13, padding: "2rem", gridColumn: "1/-1", textAlign: "center" }}>لا توجد رسائل</div>}
@@ -1716,7 +1812,7 @@ function MsgsView({ messages, projects, onAdd, onEdit, onDelete, onManageProject
           const isOver = overIdx === idx && dragIdx !== idx;
           return (
             <div key={m.id}
-              draggable
+              draggable={!readOnly}
               onDragStart={e => handleDragStart(e, idx)}
               onDragOver={e => handleDragOver(e, idx)}
               onDrop={e => handleDrop(e, idx)}
@@ -1727,14 +1823,14 @@ function MsgsView({ messages, projects, onAdd, onEdit, onDelete, onManageProject
                 opacity: isDragging ? 0.4 : 1,
                 outline: isOver ? "2px dashed #4F5BD5" : "none",
                 outlineOffset: 2,
-                cursor: "grab",
+                cursor: readOnly ? "default" : "grab",
                 transition: "opacity .15s, outline .1s",
                 userSelect: "none",
               }}>
               {/* drag handle */}
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6, gap: 6 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span style={{ fontSize: 16, color: "#ccc", lineHeight: 1, cursor: "grab" }}>⠿</span>
+                  {!readOnly && <span style={{ fontSize: 16, color: "#ccc", lineHeight: 1, cursor: "grab" }}>⠿</span>}
                   <span style={{ fontSize: 14, fontWeight: 700 }}>{m.title}</span>
                 </div>
                 <span style={{ fontSize: 10, padding: "2px 8px", borderRadius: 10, background: "#E6F1FB", color: "#185FA5", fontWeight: 700, flexShrink: 0 }}>{m.tag}</span>
@@ -1743,10 +1839,12 @@ function MsgsView({ messages, projects, onAdd, onEdit, onDelete, onManageProject
               <div style={{ fontSize: 12, color: "#666", lineHeight: 1.7, marginBottom: 10, whiteSpace: "pre-wrap", minHeight: 50 }}>
                 {m.body.length > 110 ? m.body.substring(0, 110) + "…" : m.body}
               </div>
-              <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", borderTop: "1px solid #f0f0f0", paddingTop: 8 }}>
-                <button style={{ ...S.btnSecondary, padding: "4px 10px", fontSize: 12 }} onClick={() => onEdit(m)}>تعديل</button>
-                <button style={{ ...S.btnSecondary, padding: "4px 10px", fontSize: 12, color: "#c00" }} onClick={() => { if (confirm("حذف؟")) onDelete(m.id); }}>حذف</button>
-              </div>
+              {!readOnly && (
+                <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", borderTop: "1px solid #f0f0f0", paddingTop: 8 }}>
+                  <button style={{ ...S.btnSecondary, padding: "4px 10px", fontSize: 12 }} onClick={() => onEdit(m)}>تعديل</button>
+                  <button style={{ ...S.btnSecondary, padding: "4px 10px", fontSize: 12, color: "#c00" }} onClick={() => { if (confirm("حذف؟")) onDelete(m.id); }}>حذف</button>
+                </div>
+              )}
             </div>
           );
         })}
@@ -1784,7 +1882,88 @@ function StatsBar({ leads, messages, allLeads, closingCount }) {
 }
 
 // ── Main ───────────────────────────────────────────────────────────
-export default function App() {
+function NotesChat({ notes, loading, meId, isAdmin, onAdd, onDelete }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const boxRef = useRef(null);
+  useEffect(() => { if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight; }, [notes.length]);
+  async function send() {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    const ok = await onAdd(text);
+    setBusy(false);
+    if (ok) setText("");
+  }
+  const fmt = iso => iso ? new Date(iso).toLocaleDateString("ar-EG", { day: "numeric", month: "numeric", year: "numeric" }) : "";
+  return (
+    <div>
+      <div ref={boxRef} style={{ maxHeight: 220, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6, marginBottom: 8, background: "#f7f7f9", border: "1px solid #eee", borderRadius: 10, padding: 8 }}>
+        {loading && notes.length === 0 && <div style={{ fontSize: 12, color: "#aaa", textAlign: "center", padding: 8 }}>جاري التحميل...</div>}
+        {!loading && notes.length === 0 && <div style={{ fontSize: 12, color: "#aaa", textAlign: "center", padding: 8 }}>لا توجد متابعات بعد</div>}
+        {notes.map(n => {
+          const mine = !!n.author_id && n.author_id === meId;
+          return (
+            <div key={n.id} style={{ alignSelf: mine ? "flex-start" : "flex-end", maxWidth: "88%", background: mine ? "#E6F1FB" : "#fff", border: "1px solid " + (mine ? "#c9defa" : "#e5e5e5"), borderRadius: 10, padding: "6px 10px" }}>
+              <div style={{ fontSize: 11, color: "#666", fontWeight: 700, marginBottom: 2, display: "flex", gap: 10, justifyContent: "space-between", alignItems: "center" }}>
+                <span>{n.author_name || "—"} · {fmt(n.created_at)}</span>
+                {(isAdmin || mine) && (
+                  <button type="button" title="حذف" onClick={() => { if (confirm("حذف الرسالة؟")) onDelete(n.id); }}
+                    style={{ background: "none", border: "none", color: "#c00", cursor: "pointer", fontSize: 14, lineHeight: 1, padding: 0 }}>×</button>
+                )}
+              </div>
+              <div style={{ fontSize: 13, color: "#1a1a1a", whiteSpace: "pre-wrap", lineHeight: 1.6 }}>{n.body}</div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ display: "flex", gap: 6, alignItems: "flex-end" }}>
+        <textarea style={{ ...S.inputBase, flex: 1, height: 52, resize: "none" }} value={text} onChange={e => setText(e.target.value)} placeholder="اكتب متابعة جديدة..." />
+        <button type="button" style={{ ...S.btnPrimary, height: 36, opacity: busy || !text.trim() ? 0.6 : 1 }} disabled={busy || !text.trim()} onClick={send}>إرسال</button>
+      </div>
+    </div>
+  );
+}
+
+function LoginScreen({ notice, onLoggedIn }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  async function submit(e) {
+    e.preventDefault();
+    if (!username.trim() || !password) return;
+    setBusy(true); setErr("");
+    const { data, error } = await supabase.auth.signInWithPassword({ email: toEmail(username), password });
+    setBusy(false);
+    if (error || !data?.session) { setErr("اسم المستخدم أو كلمة المرور غير صحيحة"); return; }
+    try { localStorage.setItem(PW_KEY, String(Date.now())); } catch {}
+    onLoggedIn(data.session);
+  }
+  return (
+    <div dir="rtl" style={{ fontFamily: "'Segoe UI', Tahoma, Arial, sans-serif", background: "#f5f5f7", minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, boxSizing: "border-box" }}>
+      <form onSubmit={submit} style={{ background: "#fff", borderRadius: 14, padding: "1.75rem", width: "100%", maxWidth: 360, boxShadow: "0 4px 24px rgba(0,0,0,.08)", boxSizing: "border-box" }}>
+        <div style={{ textAlign: "center", marginBottom: 18 }}>
+          <div style={{ fontSize: 22, fontWeight: 800 }}>Sales CRM</div>
+          <div style={{ fontSize: 12, color: "#aaa" }}>بواسطة HeroTec</div>
+        </div>
+        {notice && <div style={{ fontSize: 12, color: "#92400E", background: "#FEF3C7", border: "1px solid #fde8a8", borderRadius: 8, padding: "8px 10px", marginBottom: 12 }}>{notice}</div>}
+        <Field label="اسم المستخدم">
+          <input id="username" name="username" autoComplete="username" autoCapitalize="none" autoCorrect="off" style={{ ...S.inputBase, direction: "ltr", textAlign: "right" }}
+            value={username} onChange={e => setUsername(e.target.value)} autoFocus />
+        </Field>
+        <Field label="كلمة المرور">
+          <input id="password" name="password" type="password" autoComplete="current-password" style={{ ...S.inputBase, direction: "ltr", textAlign: "right" }}
+            value={password} onChange={e => setPassword(e.target.value)} />
+        </Field>
+        {err && <div style={{ fontSize: 12, color: "#DC2626", marginBottom: 10 }}>{err}</div>}
+        <button type="submit" style={{ ...S.btnPrimary, width: "100%", opacity: busy ? 0.7 : 1 }} disabled={busy}>{busy ? "جاري الدخول..." : "دخول"}</button>
+      </form>
+    </div>
+  );
+}
+
+function CRMApp({ me, onSignOut }) {
+  const isAdmin = me.role === "admin";
   const [leads, setLeads] = useState([]);
   const [messages, setMessages] = useState([]);
   const [history, setHistory] = useState([]);
@@ -1797,6 +1976,14 @@ export default function App() {
   const [activities, setActivities] = useState([]);
   const [activationCodes, setActivationCodes] = useState([]);
   const [thresholds, setThresholds] = useState([]);
+  const [stockCounts, setStockCounts] = useState([]);
+  const [stockLoaded, setStockLoaded] = useState(false);
+  const [profiles, setProfiles] = useState([]);
+  const [notes, setNotes] = useState([]);
+  const [notesLoading, setNotesLoading] = useState(false);
+  const [codesLoadedFor, setCodesLoadedFor] = useState(null);
+  const [pinned, setPinned] = useState(null);
+  const [ownerFilters, setOwnerFilters] = useState([]);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1824,6 +2011,26 @@ export default function App() {
 
   const showToast = useCallback((msg, type = "success") => { setToast({ msg, type }); setTimeout(() => setToast(null), 3000); }, []);
 
+  const refreshStock = useCallback(async () => {
+    const { data } = await supabase.rpc("book_stock");
+    setStockCounts((data || []).map(r => ({ book: r.book, available: Number(r.available), issued: Number(r.issued) })));
+    setStockLoaded(true);
+  }, []);
+
+  const filterSnapshot = useMemo(() => ({
+    stage: stageFilters, interest: interestFilters, alert: alertFilters, region: regionFilters, job: jobFilters,
+    specialty: specialtyFilters, activity: activityFilters, owner: ownerFilters, dupes: showDupes,
+    dateField, dateFrom, dateTo, sort: sortConfig,
+  }), [stageFilters, interestFilters, alertFilters, regionFilters, jobFilters, specialtyFilters, activityFilters, ownerFilters, showDupes, dateField, dateFrom, dateTo, sortConfig]);
+
+  function applyFilterSnapshot(f) {
+    setStageFilters(f.stage || []); setInterestFilters(f.interest || []); setAlertFilters(f.alert || []);
+    setRegionFilters(f.region || []); setJobFilters(f.job || []); setSpecialtyFilters(f.specialty || []);
+    setActivityFilters(f.activity || []); setOwnerFilters(f.owner || []); setShowDupes(!!f.dupes);
+    setDateField(f.dateField || ""); setDateFrom(f.dateFrom || ""); setDateTo(f.dateTo || "");
+    if (f.sort?.key) setSortConfig(f.sort);
+  }
+
   // تحميل تدريجي: الجدول يظهر أول ما العملاء يوصلوا، وباقي البيانات تيجي في الخلفية
   useEffect(() => {
     let alive = true;
@@ -1840,20 +2047,34 @@ export default function App() {
     load(supabase.from("specialties").select("*").order("name"), setSpecialties);
     load(supabase.from("activities").select("*").order("name"), setActivities);
     load(supabase.from("stock_alert_thresholds").select("*"), setThresholds);
+    if (isAdmin) load(supabase.from("profiles").select("*").order("created_at", { ascending: true }), setProfiles);
+    refreshStock();
+    supabase.from("user_prefs").select("pinned_filters").eq("user_id", me.id).maybeSingle().then(r => {
+      if (!alive) return;
+      const pf = r.data?.pinned_filters;
+      if (pf) { setPinned(pf); applyFilterSnapshot(pf); }
+    });
     return () => { alive = false; };
   }, []);
 
-  // ── تحميل كسول: أكواد التفعيل (لما تفتح تاب المخزون أو كارت عميل) ──
-  const [codesState, setCodesState] = useState("idle"); // idle | loading | ready
-  const loadCodes = useCallback(async () => {
-    setCodesState("loading");
-    const { data } = await supabase.from("activation_codes").select("*").order("id", { ascending: true });
-    setActivationCodes(data || []);
-    setCodesState("ready");
-  }, []);
+  // ── تحميل كسول عند فتح كارت عميل: أكواده المُسلَّمة + محادثة المتابعة ──
   useEffect(() => {
-    if (codesState === "idle" && (tab === "stock" || modal?.type === "edit-lead" || modal?.type === "import-codes")) loadCodes();
-  }, [codesState, tab, modal, loadCodes]);
+    if (modal?.type !== "edit-lead" || !modal?.data?.id) return;
+    const id = modal.data.id;
+    let alive = true;
+    setCodesLoadedFor(null); setNotesLoading(true); setNotes([]);
+    supabase.from("activation_codes").select("*").eq("lead_id", id).order("id", { ascending: true }).then(r => {
+      if (!alive) return;
+      setActivationCodes(prev => [...prev.filter(c => c.lead_id !== id), ...(r.data || [])]);
+      setCodesLoadedFor(id);
+    });
+    supabase.from("lead_notes").select("*").eq("lead_id", id)
+      .order("created_at", { ascending: true }).order("id", { ascending: true }).then(r => {
+        if (!alive) return;
+        setNotes(r.data || []); setNotesLoading(false);
+      });
+    return () => { alive = false; };
+  }, [modal]);
 
   // ── تحميل كسول: سجل تاريخ العميل (لما تفتح نافذة التاريخ) ──
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -1927,7 +2148,7 @@ export default function App() {
     const tmrw = tomorrowStr();
     const eow = endOfWeekStr();
     return leads.filter(l => {
-      const text = `${l.nickname || ""} ${l.name || ""} ${l.phone || ""} ${l.job || ""} ${l.specialty || ""} ${l.activity || ""} ${l.email || ""}`;
+      const text = `${l.nickname || ""} ${l.name || ""} ${l.phone || ""} ${l.phone2 || ""} ${l.job || ""} ${l.specialty || ""} ${l.activity || ""} ${l.email || ""}`;
       if (q && !text.includes(q)) return false;
       if (stageFilters.length > 0 && !stageFilters.includes(l.stage)) return false;
       if (interestFilters.length > 0 && !interestFilters.some(id => (l.interests || []).includes(Number(id)))) return false;
@@ -1935,6 +2156,7 @@ export default function App() {
       if (jobFilters.length > 0 && !jobFilters.includes(l.job || "")) return false;
       if (specialtyFilters.length > 0 && !specialtyFilters.includes(l.specialty || "")) return false;
       if (activityFilters.length > 0 && !activityFilters.includes(l.activity || "")) return false;
+      if (ownerFilters.length > 0 && !ownerFilters.includes(l.owner_id || "__none")) return false;
       if (showDupes && !dupPhones.has((l.phone || "").replace(/\s/g, ""))) return false;
       if (alertFilters.length > 0) {
         const matchAlert = alertFilters.some(f => {
@@ -1963,7 +2185,7 @@ export default function App() {
       }
       return true;
     });
-  }, [leads, q, stageFilters, interestFilters, alertFilters, regionFilters, jobFilters, specialtyFilters, activityFilters, showDupes, dupPhones, dateField, dateFrom, dateTo]);
+  }, [leads, q, stageFilters, interestFilters, alertFilters, regionFilters, jobFilters, specialtyFilters, activityFilters, ownerFilters, showDupes, dupPhones, dateField, dateFrom, dateTo]);
 
   // الشاشة الافتراضية (بدون فلتر مرحلة): كل المراحل ما عدا Closing و No Current Need
   const filteredLeads = useMemo(
@@ -1981,14 +2203,14 @@ export default function App() {
       company:   form.company   || null,
       region:    form.region    || null,
       address:   form.address   || null,
-      followup1: form.followup1 || null,
-      followup2: form.followup2 || null,
+      phone2: (form.phone2 || "").trim() || null,
+      website: (form.website || "").trim() || null,
       alert_date: form.alert_date || null, alert_time: form.alert_date ? (form.alert_time || null) : null, alert_note: form.alert_note || null,
       alert_done: !!form.alert_done, interests: form.interests,
     };
     if (editing?.id) {
       const stageChanged = form.stage !== editing.stage;
-      const { data, error } = await supabase.from("leads").update({ ...payload, stage: form.stage, updated_at: new Date().toISOString() }).eq("id", editing.id).select().single();
+      const { data, error } = await supabase.from("leads").update({ ...payload, ...(isAdmin ? { owner_id: form.owner_id || null } : {}), stage: form.stage, updated_at: new Date().toISOString() }).eq("id", editing.id).select().single();
       if (error) { showToast("خطأ في الحفظ", "error"); setSaving(false); return; }
       setLeads(prev => prev.map(l => l.id === data.id ? data : l));
       if (stageChanged) {
@@ -1998,11 +2220,14 @@ export default function App() {
       showToast("تم الحفظ ✓");
     } else {
       const initialStage = form.stage || "lead";
-      const { data, error } = await supabase.from("leads").insert({ ...payload, stage: initialStage }).select().single();
+      const { data, error } = await supabase.from("leads").insert({ ...payload, owner_id: (isAdmin && form.owner_id) || me.id, stage: initialStage }).select().single();
       if (error) { showToast("خطأ في الإضافة", "error"); setSaving(false); return; }
       setLeads(prev => [data, ...prev]);
       const { data: h0 } = await supabase.from("lead_history").insert({ lead_id: data.id, stage: initialStage, comment: form.comment }).select().single();
       if (h0) setHistory(prev => [...prev, h0]);
+      if ((form.firstNote || "").trim()) {
+        await supabase.from("lead_notes").insert({ lead_id: data.id, body: form.firstNote.trim(), author_name: me.name });
+      }
       const canAdvance = initialStage === "lead" || initialStage === "qualification";
       if (selectedMsg && !canAdvance) {
         sendWA(form.phone, selectedMsg.body, data, null);
@@ -2026,7 +2251,36 @@ export default function App() {
       }
     }
     setSaving(false); setModal(null);
-  }, [modal, showToast]);
+  }, [modal, showToast, isAdmin, me.id, me.name]);
+
+  const addNote = useCallback(async (leadId, body) => {
+    const text = (body || "").trim();
+    if (!text) return false;
+    const { data, error } = await supabase.from("lead_notes").insert({ lead_id: leadId, body: text, author_name: me.name }).select().single();
+    if (error) { showToast("تعذّر إضافة الرسالة", "error"); return false; }
+    setNotes(prev => [...prev, data]);
+    return true;
+  }, [me.name, showToast]);
+
+  const deleteNote = useCallback(async (id) => {
+    const { error } = await supabase.from("lead_notes").delete().eq("id", id);
+    if (error) { showToast("تعذّر الحذف", "error"); return; }
+    setNotes(prev => prev.filter(n => n.id !== id));
+  }, [showToast]);
+
+  const savePinned = useCallback(async (snap) => {
+    const { error } = await supabase.from("user_prefs").upsert({ user_id: me.id, pinned_filters: snap, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+    if (error) { showToast("تعذّر حفظ التثبيت", "error"); return; }
+    setPinned(snap);
+    showToast(snap ? "تم تثبيت الفلتر ✓" : "تم إلغاء التثبيت");
+  }, [me.id, showToast]);
+
+  const updateProfile = useCallback(async (id, patch) => {
+    const { data, error } = await supabase.from("profiles").update(patch).eq("id", id).select().single();
+    if (error) { showToast("تعذّر التحديث", "error"); return; }
+    setProfiles(prev => prev.map(p => p.id === id ? data : p));
+    showToast("تم التحديث ✓");
+  }, [showToast]);
 
   const deleteLead = useCallback(async (id) => {
     await supabase.from("lead_history").delete().eq("lead_id", id);
@@ -2099,7 +2353,7 @@ export default function App() {
       alert_done:  !!form.alert_done,
     };
     if (editing?.id) {
-      const { data, error } = await supabase.from("tasks").update({ ...payload, updated_at: new Date().toISOString() }).eq("id", editing.id).select().single();
+      const { data, error } = await supabase.from("tasks").update({ ...(isAdmin ? payload : userTaskPayload(payload)), updated_at: new Date().toISOString() }).eq("id", editing.id).select().single();
       if (error) { showToast("خطأ في الحفظ", "error"); setSaving(false); return; }
       setTasks(prev => prev.map(t => t.id === data.id ? data : t));
     } else {
@@ -2108,7 +2362,7 @@ export default function App() {
       setTasks(prev => [data, ...prev]);
     }
     setSaving(false); setModal(null); showToast("تم الحفظ ✓");
-  }, [modal, showToast]);
+  }, [modal, showToast, isAdmin]);
 
   const deleteTask = useCallback(async (id) => {
     await supabase.from("tasks").delete().eq("id", id);
@@ -2179,20 +2433,19 @@ export default function App() {
   // قائمة أسماء الكتب: اتحاد مجالات الاهتمام + أي كتاب موجود فعلاً في المخزون
   const bookNames = useMemo(() => {
     const names = new Set(interests.map(i => i.name));
-    activationCodes.forEach(c => names.add(c.book));
+    stockCounts.forEach(c => names.add(c.book));
     thresholds.forEach(t => names.add(t.book));
     return [...names].sort((a, b) => a.localeCompare(b, "ar"));
-  }, [interests, activationCodes, thresholds]);
+  }, [interests, stockCounts, thresholds]);
 
   const stockByBook = useMemo(() => {
     const map = {};
     bookNames.forEach(b => { map[b] = { available: 0, issued: 0 }; });
-    activationCodes.forEach(c => {
-      if (!map[c.book]) map[c.book] = { available: 0, issued: 0 };
-      map[c.book][c.status === "issued" ? "issued" : "available"]++;
-    });
+    stockCounts.forEach(c => { map[c.book] = { available: c.available, issued: c.issued }; });
     return map;
-  }, [bookNames, activationCodes]);
+  }, [bookNames, stockCounts]);
+
+  const ownerNames = useMemo(() => Object.fromEntries(profiles.map(p => [p.id, p.display_name || p.username])), [profiles]);
 
   function thresholdFor(book) {
     const t = thresholds.find(x => x.book === book);
@@ -2210,11 +2463,10 @@ export default function App() {
     setSaving(false);
     if (error) { showToast("خطأ في الاستيراد", "error"); return; }
     // أعد تحميل المخزون كامل لضمان دقة العدّادات (upsert مع ignoreDuplicates لا يرجّع المكرر)
-    const { data: all } = await supabase.from("activation_codes").select("*").order("id", { ascending: true });
-    setActivationCodes(all || []); setCodesState("ready");
+    refreshStock();
     const added = (data || []).length;
     showToast(`تم استيراد ${added} كود جديد ✓${added < clean.length ? ` (${clean.length - added} موجود مسبقاً)` : ""}`);
-  }, [showToast]);
+  }, [showToast, refreshStock]);
 
   const clearAvailableCodes = useCallback(async (book, count) => {
     if (!confirm(`حذف ${count} كود متاح من "${book}"؟\nالأكواد المُسلَّمة للعملاء لن تتأثر. لا يمكن التراجع.`)) return;
@@ -2222,7 +2474,7 @@ export default function App() {
     const { error } = await supabase.from("activation_codes").delete().eq("book", book).eq("status", "available");
     setSaving(false);
     if (error) { showToast("خطأ في الحذف", "error"); return; }
-    setActivationCodes(prev => prev.filter(c => !(c.book === book && c.status === "available")));
+    refreshStock();
     showToast(`تم حذف ${count} كود من "${book}"`);
   }, [showToast]);
 
@@ -2234,27 +2486,24 @@ export default function App() {
   }, []);
 
   const issueCodes = useCallback(async (lead, book, qty) => {
-    const available = activationCodes.filter(c => c.book === book && c.status === "available").slice(0, qty);
-    if (available.length === 0) { showToast(`لا يوجد مخزون متاح لكتاب ${book}`, "error"); return null; }
     setSaving(true);
-    const ids = available.map(c => c.id);
-    const { data, error } = await supabase.from("activation_codes")
-      .update({ status: "issued", lead_id: lead.id, issued_at: new Date().toISOString() })
-      .in("id", ids).select();
+    const { data, error } = await supabase.rpc("issue_activation_codes", { p_lead_id: lead.id, p_book: book, p_qty: qty });
     setSaving(false);
-    if (error || !data) { showToast("خطأ في إصدار الأكواد", "error"); return null; }
-    setActivationCodes(prev => prev.map(c => { const u = data.find(x => x.id === c.id); return u || c; }));
+    if (error) { showToast("خطأ في إصدار الأكواد", "error"); return null; }
+    if (!data || data.length === 0) { showToast(`لا يوجد مخزون متاح لكتاب ${book}`, "error"); return null; }
+    setActivationCodes(prev => [...prev.filter(c => !data.some(d => d.id === c.id)), ...data]);
+    refreshStock();
     await supabase.from("lead_history").insert({
       lead_id: lead.id, stage: lead.stage,
       comment: `تم إصدار ${data.length} كود تفعيل (${book}): ${data.map(c => c.code).join(", ")}`,
     });
     setHistory(prev => [...prev, { lead_id: lead.id, stage: lead.stage, comment: "إصدار أكواد", created_at: new Date().toISOString() }]);
-    if (available.length < qty) showToast(`تم إصدار ${available.length} فقط من ${qty} — المخزون قارب على الانتهاء`, "error");
+    if (data.length < qty) showToast(`تم إصدار ${data.length} فقط من ${qty} — المخزون قارب على الانتهاء`, "error");
     else showToast(`تم إصدار ${data.length} كود ✓`);
     return data;
-  }, [activationCodes, showToast]);
+  }, [showToast, refreshStock]);
 
-  const TABS = [
+  const ALL_TABS = [
     { id: "table",    label: "جدول" },
     { id: "kanban",   label: "Kanban Board" },
     { id: "msgs",     label: "مكتبة الرسائل" },
@@ -2262,9 +2511,10 @@ export default function App() {
     { id: "stock",    label: "مخزون الأكواد" },
     { id: "settings", label: "الإعدادات" },
   ];
+  const TABS = isAdmin ? ALL_TABS : ALL_TABS.filter(t => ["table", "kanban", "msgs", "tasks"].includes(t.id));
   const leadHistory = modal?.data?.id ? history.filter(h => h.lead_id === modal.data.id) : [];
-  const hasFilters = q || stageFilters.length > 0 || interestFilters.length > 0 || alertFilters.length > 0 || regionFilters.length > 0 || jobFilters.length > 0 || specialtyFilters.length > 0 || activityFilters.length > 0 || showDupes || dateFrom || dateTo;
-  const activeFilterCount = [stageFilters, interestFilters, alertFilters, regionFilters, jobFilters, specialtyFilters, activityFilters].filter(a => a.length > 0).length + (showDupes ? 1 : 0) + (dateField && (dateFrom || dateTo) ? 1 : 0);
+  const hasFilters = q || stageFilters.length > 0 || interestFilters.length > 0 || alertFilters.length > 0 || regionFilters.length > 0 || jobFilters.length > 0 || specialtyFilters.length > 0 || activityFilters.length > 0 || ownerFilters.length > 0 || showDupes || dateFrom || dateTo;
+  const activeFilterCount = [stageFilters, interestFilters, alertFilters, regionFilters, jobFilters, specialtyFilters, activityFilters, ownerFilters].filter(a => a.length > 0).length + (showDupes ? 1 : 0) + (dateField && (dateFrom || dateTo) ? 1 : 0);
 
   return (
     <div dir="rtl" style={{ fontFamily: "'Segoe UI', Tahoma, Arial, sans-serif", background: "#f5f5f7", minHeight: "100vh", paddingBottom: "2rem", overflowX: "hidden", maxWidth: "100vw" }}>
@@ -2284,15 +2534,17 @@ export default function App() {
         </div>
       )}
       <div style={{ background: "#fff", borderBottom: "1px solid #eee", padding: "14px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
-        <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontSize: 20, fontWeight: 800 }}>Sales CRM</span>
           <span style={{ fontSize: 12, color: "#aaa" }}>بواسطة HeroTec</span>
           <button onClick={toggleAlarm} title="المنبّه الصوتي يعمل والموقع مفتوح فقط"
             style={{ ...S.btnSecondary, padding: "3px 10px", fontSize: 12, marginInlineStart: 6, background: alarmOn ? "#EAF3DE" : "#fafafa", color: alarmOn ? "#173404" : "#666" }}>
             {alarmOn ? "🔔 المنبّه مفعّل" : "🔕 المنبّه مغلق"}
           </button>
+          <span style={{ fontSize: 12, color: "#555" }}>👤 {me.name}{isAdmin ? " (أدمن)" : ""}</span>
+          <button onClick={onSignOut} style={{ ...S.btnSecondary, padding: "3px 10px", fontSize: 12 }}>خروج</button>
         </div>
-        {tab !== "settings" && tab !== "stock" && (
+        {tab !== "settings" && tab !== "stock" && !(tab === "tasks" && !isAdmin) && (
           <button style={S.btnPrimary} onClick={() => setModal({ type: tab === "tasks" ? "add-task" : "add-lead" })}>
             {tab === "tasks" ? "+ مهمة جديدة" : "+ إضافة Lead"}
           </button>
@@ -2325,14 +2577,30 @@ export default function App() {
                   jobs={jobs} jobFilters={jobFilters} setJobFilters={setJobFilters}
                   specialties={specialties} specialtyFilters={specialtyFilters} setSpecialtyFilters={setSpecialtyFilters}
                   activities={activities} activityFilters={activityFilters} setActivityFilters={setActivityFilters}
+                  owners={isAdmin ? profiles : null} ownerFilters={ownerFilters} setOwnerFilters={setOwnerFilters}
                   showDupes={showDupes} setShowDupes={setShowDupes} dupCount={dupPhones.size}
                   dateField={dateField} setDateField={setDateField} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo}
                   activeCount={activeFilterCount} sortConfig={sortConfig} setSortConfig={setSortConfig}
-                  onClear={() => { setQ(""); setStageFilters([]); setInterestFilters([]); setAlertFilters([]); setRegionFilters([]); setJobFilters([]); setSpecialtyFilters([]); setActivityFilters([]); setShowDupes(false); setDateField(""); setDateFrom(""); setDateTo(""); }}
+                  onClear={() => { setQ(""); setStageFilters([]); setInterestFilters([]); setAlertFilters([]); setRegionFilters([]); setJobFilters([]); setSpecialtyFilters([]); setActivityFilters([]); setOwnerFilters([]); setShowDupes(false); setDateField(""); setDateFrom(""); setDateTo(""); }}
                 />
+                {!pinned && (
+                  <button style={{ ...S.btnSecondary, height: 36, padding: "0 12px", fontSize: 13, opacity: activeFilterCount > 0 ? 1 : 0.5 }}
+                    disabled={activeFilterCount === 0} title="يحفظ الفلاتر الحالية ويطبّقها تلقائياً كل ما تفتح الموقع"
+                    onClick={() => savePinned(filterSnapshot)}>📌 تثبيت الفلتر</button>
+                )}
+                {pinned && stableStr(pinned) === stableStr(filterSnapshot) && (
+                  <button style={{ ...S.btnSecondary, height: 36, padding: "0 12px", fontSize: 13, background: "#EEEDFE", color: "#3C3489", fontWeight: 700 }}
+                    title="اضغط لإلغاء التثبيت" onClick={() => savePinned(null)}>📌 مثبّت — إلغاء</button>
+                )}
+                {pinned && stableStr(pinned) !== stableStr(filterSnapshot) && (
+                  <>
+                    <button style={{ ...S.btnSecondary, height: 36, padding: "0 12px", fontSize: 13 }} onClick={() => savePinned(filterSnapshot)}>📌 تحديث التثبيت</button>
+                    <button style={{ ...S.btnSecondary, height: 36, padding: "0 10px", fontSize: 13, color: "#c00" }} title="إلغاء التثبيت" onClick={() => savePinned(null)}>✕</button>
+                  </>
+                )}
                 {hasFilters && (
                   <button style={{ ...S.btnSecondary, height: 36, padding: "0 14px" }}
-                    onClick={() => { setQ(""); setStageFilters([]); setInterestFilters([]); setAlertFilters([]); setRegionFilters([]); setJobFilters([]); setSpecialtyFilters([]); setActivityFilters([]); setShowDupes(false); setDateField(""); setDateFrom(""); setDateTo(""); }}>
+                    onClick={() => { setQ(""); setStageFilters([]); setInterestFilters([]); setAlertFilters([]); setRegionFilters([]); setJobFilters([]); setSpecialtyFilters([]); setActivityFilters([]); setOwnerFilters([]); setShowDupes(false); setDateField(""); setDateFrom(""); setDateTo(""); }}>
                     مسح الفلاتر
                   </button>
                 )}
@@ -2343,18 +2611,19 @@ export default function App() {
               <div style={{ position: "sticky", top: 0, zIndex: 5, display: "flex", alignItems: "center", gap: 10, background: "#EEEDFE", border: "1px solid #c7c2f5", borderRadius: 10, padding: "8px 14px", marginBottom: 12 }}>
                 <span style={{ fontSize: 13, fontWeight: 700, color: "#3C3489" }}>تم تحديد {selectedIds.size} عميل</span>
                 <button style={{ ...S.btnPrimary, padding: "6px 14px", fontSize: 12 }} onClick={() => setModal({ type: "bulk-send" })}>📤 إرسال جماعي</button>
+                {isAdmin && <button style={{ ...S.btnSecondary, padding: "6px 14px", fontSize: 12 }} onClick={() => setModal({ type: "bulk-edit", data: { field: "owner_id" } })}>👤 تعيين لمستخدم</button>}
                 <button style={{ ...S.btnSecondary, padding: "6px 14px", fontSize: 12 }} onClick={() => setModal({ type: "bulk-edit" })}>✏️ تعديل جماعي</button>
                 <button style={{ ...S.btnSecondary, padding: "6px 14px", fontSize: 12 }} onClick={clearSelection}>إلغاء التحديد</button>
               </div>
             )}
 
             {tab === "kanban"   && <KanbanView leads={filteredLeads} interests={interests} dupPhones={dupPhones} stageFilters={stageFilters} selectedIds={selectedIds} onToggleSelect={toggleSelect} onEdit={l => setModal({ type: "edit-lead", data: l })} onDelete={deleteLead} onWA={l => setModal({ type: "send-wa", data: l })} onHistory={l => setModal({ type: "history", data: l })} />}
-            {tab === "table"    && <TableView  leads={filteredLeads} interests={interests} dupPhones={dupPhones} selectedIds={selectedIds} onToggleSelect={toggleSelect} onEdit={l => setModal({ type: "edit-lead", data: l })} onDelete={deleteLead} onWA={l => setModal({ type: "send-wa", data: l })} onHistory={l => setModal({ type: "history", data: l })} sortConfig={sortConfig} onSort={handleSort} />}
-            {tab === "msgs"     && <MsgsView messages={messages} projects={interests} onAdd={() => setModal({ type: "add-msg" })} onEdit={m => setModal({ type: "edit-msg", data: m })} onDelete={deleteMsg} onManageProjects={() => setModal({ type: "manage-interests" })} onReorder={reorderMsgs} />}
-            {tab === "tasks"    && <TasksView tasks={tasks} projects={interests} assignees={assignees} onAdd={() => setModal({ type: "add-task" })} onEdit={t => setModal({ type: "edit-task", data: t })} onDelete={deleteTask} onManageAssignees={() => setModal({ type: "manage-assignees" })} />}
-            {tab === "stock"    && codesState !== "ready" && <Spinner />}
-            {tab === "stock"    && codesState === "ready" && <StockView bookNames={bookNames} stockByBook={stockByBook} thresholdFor={thresholdFor} onSetThreshold={setThreshold} onImport={book => setModal({ type: "import-codes", data: { book } })} onClearAvailable={clearAvailableCodes} />}
-            {tab === "settings" && (
+            {tab === "table"    && <TableView  showOwner={isAdmin} ownerNames={ownerNames} leads={filteredLeads} interests={interests} dupPhones={dupPhones} selectedIds={selectedIds} onToggleSelect={toggleSelect} onEdit={l => setModal({ type: "edit-lead", data: l })} onDelete={deleteLead} onWA={l => setModal({ type: "send-wa", data: l })} onHistory={l => setModal({ type: "history", data: l })} sortConfig={sortConfig} onSort={handleSort} />}
+            {tab === "msgs"     && <MsgsView messages={messages} projects={interests} onAdd={() => setModal({ type: "add-msg" })} onEdit={m => setModal({ type: "edit-msg", data: m })} onDelete={deleteMsg} onManageProjects={() => setModal({ type: "manage-interests" })} onReorder={reorderMsgs} readOnly={!isAdmin} />}
+            {tab === "tasks"    && <TasksView tasks={tasks} projects={interests} assignees={assignees} onAdd={() => setModal({ type: "add-task" })} onEdit={t => setModal({ type: "edit-task", data: t })} onDelete={deleteTask} onManageAssignees={() => setModal({ type: "manage-assignees" })} readOnly={!isAdmin} />}
+            {tab === "stock"    && isAdmin && !stockLoaded && <Spinner />}
+            {tab === "stock"    && isAdmin && stockLoaded && <StockView bookNames={bookNames} stockByBook={stockByBook} thresholdFor={thresholdFor} onSetThreshold={setThreshold} onImport={book => setModal({ type: "import-codes", data: { book } })} onClearAvailable={clearAvailableCodes} />}
+            {tab === "settings" && isAdmin && (
               <SettingsView
                 regions={regions} jobs={jobs} specialties={specialties} activities={activities}
                 interests={interests} assignees={assignees} saving={saving}
@@ -2362,6 +2631,7 @@ export default function App() {
                 onDeleteLookup={(table, id) => deleteLookup(table, id, { regions: setRegions, jobs: setJobs, specialties: setSpecialties, activities: setActivities, interests: setInterests }[table])}
                 onUpdateInterestColor={updateInterestColor}
                 onAddAssignee={addAssignee} onDeleteAssignee={deleteAssignee}
+                profiles={profiles} meId={me.id} onUpdateProfile={updateProfile}
               />
             )}
           </>
@@ -2376,10 +2646,12 @@ export default function App() {
           onQuickAddSpecialty={name => addLookup("specialties", name, setSpecialties)}
           onQuickAddActivity={name => addLookup("activities", name, setActivities)}
           onSave={saveLead} onClose={() => setModal(null)} loading={saving}
-          onManageInterests={() => setModal({ type: "manage-interests" })}
+          onManageInterests={isAdmin ? () => setModal({ type: "manage-interests" }) : undefined}
+          me={me} owners={isAdmin ? profiles : null} notes={notes} notesLoading={notesLoading}
+          onAddNote={text => addNote(modal.data.id, text)} onDeleteNote={deleteNote}
           onStageAdvance={advanceStage}
           bookNames={bookNames} stockByBook={stockByBook}
-          codesReady={codesState === "ready"}
+          codesReady={codesLoadedFor === modal.data?.id}
           issuedCodes={modal.data ? activationCodes.filter(c => c.lead_id === modal.data.id) : []}
           onIssueCodes={(book, qty) => issueCodes(modal.data, book, qty)} />
       )}
@@ -2390,7 +2662,7 @@ export default function App() {
       )}
       {modal?.type === "history" && <HistoryModal lead={modal.data} history={leadHistory} loading={historyLoading} onClose={() => setModal(null)} />}
       {(modal?.type === "add-task" || modal?.type === "edit-task") && (
-        <TaskModal task={modal.data} projects={interests} assignees={assignees} onSave={saveTask} onClose={() => setModal(null)} loading={saving} />
+        <TaskModal restricted={!isAdmin} task={modal.data} projects={interests} assignees={assignees} onSave={saveTask} onClose={() => setModal(null)} loading={saving} />
       )}
       {modal?.type === "manage-assignees" && (
         <ManageListModal title="إدارة المنفذين" items={assignees} saving={saving}
@@ -2412,7 +2684,7 @@ export default function App() {
           onClose={() => setModal(null)} />
       )}
       {modal?.type === "bulk-edit" && (
-        <BulkEditModal
+        <BulkEditModal owners={isAdmin ? profiles : null} initialField={modal.data?.field}
           leads={leads.filter(l => selectedIds.has(l.id))}
           regions={regions} jobs={jobs} specialties={specialties} activities={activities}
           saving={saving} onApply={bulkEditField} onClose={() => setModal(null)} />
@@ -2423,4 +2695,68 @@ export default function App() {
       )}
     </div>
   );
+}
+
+export default function App() {
+  const [st, setSt] = useState({ status: "loading", me: null, notice: "" });
+
+  const enter = useCallback(async (session) => {
+    const { data: prof, error } = await supabase.from("profiles").select("*").eq("id", session.user.id).maybeSingle();
+    if (error) { setSt({ status: "error", me: null, notice: "" }); return; }
+    if (!prof) {
+      await supabase.auth.signOut();
+      setSt({ status: "out", me: null, notice: "الحساب غير مفعّل في النظام — تواصل مع الأدمن" });
+      return;
+    }
+    setSt({ status: "in", me: { id: session.user.id, role: prof.role, name: prof.display_name || prof.username, username: prof.username }, notice: "" });
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!alive) return;
+      if (!session) { setSt({ status: "out", me: null, notice: "" }); return; }
+      if (pwExpired()) {
+        await supabase.auth.signOut();
+        if (alive) setSt({ status: "out", me: null, notice: "مرّ 30 يوم على آخر تسجيل دخول — اكتب كلمة المرور من جديد" });
+        return;
+      }
+      enter(session);
+    })();
+    const { data: sub } = supabase.auth.onAuthStateChange(event => {
+      if (event === "SIGNED_OUT") setSt(s0 => s0.status === "out" ? s0 : { status: "out", me: null, notice: "" });
+    });
+    return () => { alive = false; sub.subscription.unsubscribe(); };
+  }, [enter]);
+
+  useEffect(() => {
+    if (st.status !== "in") return;
+    async function check() {
+      if (document.visibilityState === "visible" && pwExpired()) {
+        await supabase.auth.signOut();
+        setSt({ status: "out", me: null, notice: "مرّ 30 يوم على آخر تسجيل دخول — اكتب كلمة المرور من جديد" });
+      }
+    }
+    document.addEventListener("visibilitychange", check);
+    return () => document.removeEventListener("visibilitychange", check);
+  }, [st.status]);
+
+  const signOut = useCallback(async () => {
+    try { localStorage.removeItem(PW_KEY); } catch {}
+    await supabase.auth.signOut();
+    setSt({ status: "out", me: null, notice: "" });
+  }, []);
+
+  if (st.status === "loading") return <div dir="rtl" style={{ minHeight: "100vh", background: "#f5f5f7", display: "flex", alignItems: "center", justifyContent: "center" }}><Spinner /></div>;
+  if (st.status === "error") {
+    return (
+      <div dir="rtl" style={{ minHeight: "100vh", background: "#f5f5f7", display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 12, fontFamily: "'Segoe UI', Tahoma, Arial, sans-serif" }}>
+        <div style={{ fontSize: 14, color: "#555" }}>تعذّر الاتصال بالخادم</div>
+        <button style={S.btnPrimary} onClick={() => window.location.reload()}>إعادة المحاولة</button>
+      </div>
+    );
+  }
+  if (st.status === "out") return <LoginScreen notice={st.notice} onLoggedIn={enter} />;
+  return <CRMApp key={st.me.id} me={st.me} onSignOut={signOut} />;
 }
