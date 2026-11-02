@@ -21,6 +21,8 @@ function stageInfo(id) { return STAGES.find(s => s.id === id) || STAGES[0]; }
 function todayStr() { return new Date().toISOString().split("T")[0]; }
 function tomorrowStr() { const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().split("T")[0]; }
 function endOfWeekStr() { const d = new Date(); d.setDate(d.getDate() + (7 - d.getDay())); return d.toISOString().split("T")[0]; }
+function offsetDateStr(n) { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().split("T")[0]; }
+function dateAddStr(base, n) { const [y, m, dd] = base.split("-").map(Number); const d = new Date(y, m - 1, dd + n); const p = v => String(v).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }
 
 function alertLabel(dateStr) {
   if (!dateStr) return null;
@@ -605,9 +607,13 @@ function FiltersPanel({
 
 // ── Alert filter options ───────────────────────────────────────────
 const ALERT_OPTIONS = [
+  { id: "yesterday",   label: "أمس",            color: "#9CA3AF", bg: "#F3F4F6", text: "#374151" },
+  { id: "daybefore",   label: "أول أمس",        color: "#9CA3AF", bg: "#F3F4F6", text: "#374151" },
   { id: "today",   label: "اليوم",         color: "#D97706", bg: "#FEF3C7", text: "#92400E" },
   { id: "tomorrow",label: "غداً",          color: "#2563EB", bg: "#DBEAFE", text: "#1E3A8A" },
+  { id: "dayafter",    label: "بعد غد",         color: "#2563EB", bg: "#DBEAFE", text: "#1E3A8A" },
   { id: "week",    label: "هذا الأسبوع",   color: "#6B7FD4", bg: "#EEEDFE", text: "#3C3489" },
+  { id: "prevweek",    label: "الأسبوع السابق", color: "#6B7FD4", bg: "#EEEDFE", text: "#3C3489" },
   { id: "overdue", label: "متأخرة",        color: "#DC2626", bg: "#FEE2E2", text: "#7F1D1D" },
   { id: "has",     label: "لها تنبيه",     color: "#555",   bg: "#f0f0f0", text: "#333"    },
   { id: "done",    label: "تم التنبيه",    color: "#3B6D11", bg: "#EAF3DE", text: "#173404" },
@@ -2148,6 +2154,11 @@ function CRMApp({ me, onSignOut }) {
     const today = todayStr();
     const tmrw = tomorrowStr();
     const eow = endOfWeekStr();
+    const yest = offsetDateStr(-1);
+    const dayBefore = offsetDateStr(-2);
+    const dayAfter = offsetDateStr(2);
+    const prevWeekStart = dateAddStr(eow, -13);
+    const prevWeekEnd = dateAddStr(eow, -7);
     return leads.filter(l => {
       const text = `${l.nickname || ""} ${l.name || ""} ${l.phone || ""} ${l.phone2 || ""} ${l.job || ""} ${l.specialty || ""} ${l.activity || ""} ${l.email || ""}`;
       if (q && !text.includes(q)) return false;
@@ -2163,7 +2174,11 @@ function CRMApp({ me, onSignOut }) {
         const matchAlert = alertFilters.some(f => {
           if (f === "today")    return l.alert_date === today;
           if (f === "tomorrow") return l.alert_date === tmrw;
+          if (f === "yesterday") return l.alert_date === yest;
+          if (f === "daybefore") return l.alert_date === dayBefore;
+          if (f === "dayafter")  return l.alert_date === dayAfter;
           if (f === "week")     return l.alert_date && l.alert_date >= today && l.alert_date <= eow;
+          if (f === "prevweek") return l.alert_date && l.alert_date >= prevWeekStart && l.alert_date <= prevWeekEnd;
           if (f === "overdue")  return l.alert_date && l.alert_date < today;
           if (f === "has")      return !!l.alert_date;
           if (f === "done")     return !!l.alert_done;
