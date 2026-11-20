@@ -1861,17 +1861,21 @@ function MsgsView({ messages, projects, onAdd, onEdit, onDelete, onManageProject
 }
 
 // ── Stats (filtered) ───────────────────────────────────────────────
-function StatsBar({ leads, messages, allLeads, closingCount }) {
+function pct(n, d) { return d > 0 ? ((n / d) * 100).toFixed(2) + " %" : "0.00 %"; }
+function StatsBar({ leads, messages, allLeads, closingCount, closingBase }) {
   const today = todayStr();
+  const lateCount = leads.filter(l => l.alert_date && l.alert_date < today).length;
   const hiddenCount = allLeads.filter(l => l.stage === "no_current_need").length;
   const stats = [
     { label: "إجمالي Leads",   val: leads.length,                                    color: "#4F5BD5" },
     { label: "Closing",         val: closingCount, color: "#3B6D11" },
     { label: "تنبيهات نشطة",  val: leads.filter(l => l.alert_date && l.alert_date >= today).length, color: "#BA7517" },
-    { label: "متأخرة",          val: leads.filter(l => l.alert_date && l.alert_date < today).length, color: "#DC2626" },
+    { label: "متأخرة",          val: lateCount, color: "#DC2626" },
+    { label: "تحويل",           val: pct(closingCount, closingBase), color: "#3B6D11" },
+    { label: "تأخير",           val: pct(lateCount, leads.length),   color: "#DC2626" },
   ];
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 12, marginBottom: 20 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 12, marginBottom: 20 }}>
       {stats.map(s => (
         <div key={s.label} style={{ ...S.card, padding: "12px 16px" }}>
           <div style={{ fontSize: 12, color: "#888", marginBottom: 4 }}>{s.label}</div>
@@ -2575,7 +2579,7 @@ function CRMApp({ me, onSignOut }) {
         {loading ? <Spinner /> : (
           <>
             {/* Stats now use filteredLeads */}
-            <StatsBar leads={filteredLeads} messages={messages} allLeads={leads} closingCount={baseLeads.filter(l => l.stage === "closing").length} />
+            <StatsBar leads={filteredLeads} messages={messages} allLeads={leads} closingCount={baseLeads.filter(l => l.stage === "closing").length} closingBase={stageFilters.length > 0 ? baseLeads.length : baseLeads.filter(l => l.stage !== "no_current_need").length} />
 
             <div style={{ display: "flex", gap: 6, marginBottom: 16, background: "#efefef", borderRadius: 10, padding: 4, width: "fit-content", maxWidth: "100%", overflowX: "auto" }}>
               {TABS.map(t => (
