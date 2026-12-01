@@ -1920,13 +1920,13 @@ function parseContactQR(text) {
   if (wa) return { phone: normEgPhone(wa[1]) };
   return null;
 }
-async function prepareImage(file, maxSide = 1600) {
+async function prepareImage(file, maxSide = 1280) {
   const bmp = await createImageBitmap(file);
   const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");
   c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
-  return { canvas: c, base64: c.toDataURL("image/jpeg", 0.85).split(",")[1] };
+  return { canvas: c, base64: c.toDataURL("image/jpeg", 0.8).split(",")[1] };
 }
 async function detectQR(canvas) {
   try {
