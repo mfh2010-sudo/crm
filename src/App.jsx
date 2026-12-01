@@ -2317,7 +2317,13 @@ function CRMApp({ me, onSignOut }) {
           options: { jobs: jobs.map(j => j.name), specialties: specialties.map(x => x.name), activities: activities.map(x => x.name), regions: regions.map(r => r.name) },
         },
       });
-      if (error || data?.error) throw new Error(error?.message || data?.error);
+      if (error) {
+        let detail = error.message || "";
+        try { const body = await error.context?.json?.(); if (body?.error) detail = body.error; } catch { /* ignore */ }
+        const status = error.context?.status;
+        throw new Error((status ? `[${status}] ` : "") + detail);
+      }
+      if (data?.error) throw new Error(data.error);
       const f = data.fields || {};
       setModal({ type: "add-lead", data: {
         nickname: f.nickname || "", name: f.name || "", phone: f.phone || "", phone2: f.phone2 || "",
@@ -2328,7 +2334,8 @@ function CRMApp({ me, onSignOut }) {
       showToast("تمت قراءة الكارت ✓ راجع البيانات");
     } catch (err) {
       console.error(err);
-      showToast("تعذّرت قراءة الصورة — جرّب صورة أوضح أو أضف يدوياً", "error");
+      alert("تعذّرت قراءة الكارت\n\nالسبب: " + (err?.message || err));
+      showToast("تعذّرت قراءة الصورة", "error");
     } finally { setQuickBusy(false); }
   }, [jobs, specialties, activities, regions, me, showToast]);
 
