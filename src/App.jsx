@@ -983,6 +983,95 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
   });
   const [selectedMsg, setSelectedMsg] = useState(() => !isEdit ? (messages.find(m => m.tag === "Lead") || messages[0] || null) : null);
   const [showPicker, setShowPicker] = useState(!isEdit);
+
+  // ── طرق الإدخال (إضافة جديدة فقط): يدوي / صورة / لصق ذكي ──
+  const [method, setMethod] = useState("manual");
+  const [busy, setBusy] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [quick, setQuick] = useState(null);   // { source, flags }
+  const [inputErr, setInputErr] = useState("");
+  const imgRef = useRef(null);
+  const listOptions = () => ({
+    jobs: (jobs || []).map(x => x.name), specialties: (specialties || []).map(x => x.name),
+    activities: (activities || []).map(x => x.name), regions: (regions || []).map(x => x.name),
+  });
+  function applyExtracted(fields, source, flags = []) {
+    const patch = {};
+    ["nickname", "name", "phone", "phone2", "email", "job", "specialty", "activity", "company", "region", "address", "website"].forEach(k => {
+      const v = typeof fields?.[k] === "string" ? fields[k].trim() : "";
+      if (v) patch[k] = v;
+    });
+    if (!Object.keys(patch).length) { setInputErr("ملقتش بيانات واضحة — جرّب صورة أو نص أوضح."); return false; }
+    setForm(f => ({ ...f, ...patch }));
+    setQuick({ source, flags }); setInputErr("");
+    return true;
+  }
+  function applyQR(qr) {
+    const jobHit = qr.jobText ? (jobs || []).find(j => j.name.trim().toLowerCase() === qr.jobText.trim().toLowerCase()) : null;
+    applyExtracted({ ...qr, job: jobHit?.name || "" }, "qr", qr.phone ? [] : ["phone_missing"]);
+  }
+  async function runAI(payload) {
+    const { data, error } = await supabase.functions.invoke("card-extract", { body: { ...payload, options: listOptions() } });
+    if (error) {
+      let detail = error.message || "";
+      try { const b = await error.context?.json?.(); if (b?.error) detail = b.error; } catch { /* ignore */ }
+      throw new Error((error.context?.status ? `[${error.context.status}] ` : "") + detail);
+    }
+    if (data?.error) throw new Error(data.error);
+    return data;
+  }
+  async function handleImageFile(e) {
+    const file = e.target.files?.[0]; e.target.value = "";
+    if (!file) return;
+    setInputErr("");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) { setInputErr("نوع الملف غير مدعوم — المسموح JPG أو PNG أو WebP فقط (صور HEIC حوّلها لـ JPG الأول)."); return; }
+    if (file.size > 10 * 1024 * 1024) { setInputErr("الصورة أكبر من 10 ميجا — صغّرها أو صوّرها بدقة أقل."); return; }
+    setBusy(true);
+    try {
+      const { canvas, base64 } = await prepareImage(file);          // لو الملف مش صورة سليمة بيفشل هنا
+      const qrText = await decodeQR(canvas, true);                  // QR الأول (مجاني ومن غير إرسال)
+      const qr = qrText ? parseContactQR(qrText) : null;
+      if (qr && (qr.phone || qr.email || qr.name)) { applyQR(qr); return; }
+      const data = await runAI({ image_base64: base64, mime: "image/jpeg" });
+      applyExtracted(data.fields, "card", data.flags);
+    } catch (err) {
+      console.error(err);
+      setInputErr("تعذّرت قراءة الصورة: " + (err?.message || err));
+    } finally { setBusy(false); }
+  }
+  function handleQRText(text) {
+    setQrOpen(false);
+    const qr = parseContactQR(text);
+    if (qr && (qr.phone || qr.email || qr.name)) { applyQR(qr); return; }
+    if (/^https?:\/\/\S+$/i.test(text.trim())) {
+      applyExtracted({ website: text.trim() }, "qr", ["website"]);
+      setInputErr("الـ QR فيه رابط بس — ضفته في خانة الموقع، والباقي كمّله بصورة الكارت أو يدوي.");
+      return;
+    }
+    setInputErr("الـ QR ده مش بيانات اتصال (المدعوم: vCard / MECARD / رابط واتساب).");
+  }
+  async function extractPaste(mode) {
+    const text = pasteText.trim();
+    if (!text) return;
+    setInputErr(""); setBusy(true);
+    try {
+      if (mode === "ai") {
+        try {
+          const data = await runAI({ text });
+          applyExtracted(data.fields, "ai", data.flags);
+          return;
+        } catch (err) {
+          console.error(err);
+          const r = extractFromText(text, listOptions());
+          if (applyExtracted(r.fields, "local", r.flags)) setInputErr("الاستخراج الذكي مش متاح دلوقتي (" + (err?.message || err).toString().slice(0, 80) + ") — اتعمل استخراج محلي بدله، راجع الحقول.");
+          return;
+        }
+      }
+      const r = extractFromText(text, listOptions());
+      applyExtracted(r.fields, "local", r.flags);
+    } finally { setBusy(false); }
+  }
   const [projFilter, setProjFilter] = useState("");
   const set = k => e => setForm(f => ({ ...f, [k]: e.target.value }));
 
@@ -998,10 +1087,62 @@ function LeadModal({ lead, messages, projects, interests, regions, jobs, special
 
   return (
     <Modal title={isEdit ? "تعديل العميل" : "إضافة Lead جديد"} onClose={onClose}>
-      {!isEdit && lead?._quick && (
-        <div style={{ background: "#FEF9C3", border: "1px solid #FDE047", borderRadius: 8, padding: "8px 12px", marginBottom: 10, fontSize: 12, color: "#713F12", lineHeight: 1.7 }}>
-          ⚡ تمت التعبئة تلقائياً من {lead._quick === "qr" ? "الـ QR" : "صورة الكارت"} — <b>راجع البيانات قبل الحفظ</b>، خصوصاً أرقام الموبايل.
-          {lead._flags?.length > 0 && <div>⚠️ محتاج مراجعة: {lead._flags.map(f => QUICK_FLAG_LABELS[f] || f).join("، ")}</div>}
+      {!isEdit && (
+        <div style={{ border: "1px solid #E5E7EB", borderRadius: 10, padding: 10, marginBottom: 12, background: "#FAFAFA" }}>
+          <div style={{ fontSize: 12, color: "#6B7280", marginBottom: 6 }}>طريقة الإدخال</div>
+          <div style={{ display: "flex", gap: 6 }}>
+            {[["manual", "✍️ يدوي"], ["image", "🖼️ صورة"], ["paste", "📋 لصق ذكي"]].map(([id, label]) => (
+              <button key={id} type="button" onClick={() => { setMethod(id); setInputErr(""); setQrOpen(false); }}
+                style={{ flex: 1, padding: "8px 6px", borderRadius: 8, fontSize: 13, cursor: "pointer", fontFamily: "inherit",
+                  border: method === id ? "1.5px solid #4F5BD5" : "1px solid #D1D5DB", background: method === id ? "#EEF0FF" : "#fff",
+                  color: method === id ? "#3730A3" : "#374151", fontWeight: method === id ? 600 : 400 }}>{label}</button>
+            ))}
+          </div>
+
+          {method === "manual" && <div style={{ fontSize: 12, color: "#9CA3AF", marginTop: 8 }}>اكتب البيانات في الحقول تحت.</div>}
+
+          {method === "image" && (
+            <div style={{ marginTop: 10 }}>
+              {qrOpen ? (
+                <QRScanner onResult={handleQRText} onCancel={() => setQrOpen(false)} onError={msg => { setQrOpen(false); setInputErr(msg); }} />
+              ) : (
+                <>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    <button type="button" style={{ ...S.btnSecondary, opacity: busy ? 0.6 : 1 }} disabled={busy} onClick={() => imgRef.current?.click()}>📎 رفع صورة</button>
+                    <button type="button" style={{ ...S.btnSecondary, opacity: busy ? 0.6 : 1 }} disabled={busy} onClick={() => { setInputErr(""); setQrOpen(true); }}>🔳 مسح QR</button>
+                  </div>
+                  <input ref={imgRef} type="file" accept="image/jpeg,image/png,image/webp" style={{ display: "none" }} onChange={handleImageFile} />
+                  <div style={{ fontSize: 11, color: "#9CA3AF", marginTop: 6, lineHeight: 1.7 }}>
+                    الصيغ: JPG / PNG / WebP — حتى 10 ميجا. صورة الكارت بتتقرا بالذكاء الاصطناعي، وأي QR جواها بيتقرا الأول من غير إرسال أي حاجة.
+                  </div>
+                  {busy && <div style={{ fontSize: 12, color: "#4F5BD5", marginTop: 6 }}>⏳ جاري القراءة…</div>}
+                </>
+              )}
+            </div>
+          )}
+
+          {method === "paste" && (
+            <div style={{ marginTop: 10 }}>
+              <textarea style={{ ...S.inputBase, minHeight: 130, resize: "vertical", boxSizing: "border-box" }} maxLength={8000} value={pasteText}
+                onChange={e => setPasteText(e.target.value)} placeholder="الصق هنا أي نص فيه بيانات الشخص: تذكرة دعم، رسالة، توقيع إيميل…" />
+              <div style={{ fontSize: 11, color: "#9CA3AF", textAlign: "left", direction: "ltr" }}>{pasteText.length} / 8000</div>
+              <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+                <button type="button" style={{ ...S.btnPrimary, flex: 1, opacity: busy || !pasteText.trim() ? 0.6 : 1 }} disabled={busy || !pasteText.trim()} onClick={() => extractPaste("ai")}>{busy ? "⏳ جاري…" : "✨ استخراج ذكي"}</button>
+                <button type="button" style={{ ...S.btnSecondary, flex: 1, opacity: busy || !pasteText.trim() ? 0.6 : 1 }} disabled={busy || !pasteText.trim()} onClick={() => extractPaste("local")}>⚙️ استخراج محلي</button>
+              </div>
+              <div style={{ fontSize: 11, color: "#9CA3AF", marginTop: 6, lineHeight: 1.7 }}>
+                «الذكي» بيبعت النص لخدمة Gemini وبيفهم النص الحر. «المحلي» بيشتغل في المتصفح بدون إرسال أي حاجة (بيلقط الأرقام والإيميل والموقع والسطور اللي لها عنوان). لو النص فيه بيانات حساسة استخدم المحلي.
+              </div>
+            </div>
+          )}
+
+          {inputErr && <div style={{ marginTop: 8, fontSize: 12, color: "#B91C1C", lineHeight: 1.7 }}>⚠️ {inputErr}</div>}
+          {quick && (
+            <div style={{ marginTop: 8, background: "#FEF9C3", border: "1px solid #FDE047", borderRadius: 8, padding: "8px 12px", fontSize: 12, color: "#713F12", lineHeight: 1.7 }}>
+              ⚡ تمت التعبئة من {({ qr: "الـ QR", card: "صورة الكارت", ai: "النص (ذكي)", local: "النص (محلي)" })[quick.source]} — <b>راجع الحقول قبل الحفظ</b>، خصوصاً الموبايل.
+              {quick.flags?.length > 0 && <div>⚠️ محتاج مراجعة: {quick.flags.map(f => QUICK_FLAG_LABELS[f] || f).join("، ")}</div>}
+            </div>
+          )}
         </div>
       )}
       {/* ── بيانات أساسية ── */}
@@ -1936,6 +2077,127 @@ async function detectQR(canvas) {
     return found?.[0]?.rawValue || null;
   } catch { return null; }
 }
+let _jsqrPromise = null;
+function loadJsQR() {
+  if (typeof window !== "undefined" && window.jsQR) return Promise.resolve(window.jsQR);
+  if (!_jsqrPromise) _jsqrPromise = new Promise((res, rej) => {
+    const el = document.createElement("script");
+    el.src = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";
+    el.onload = () => res(window.jsQR); el.onerror = () => rej(new Error("jsQR load failed"));
+    document.head.appendChild(el);
+  });
+  return _jsqrPromise;
+}
+// thorough=true (صورة ثابتة): جرّب BarcodeDetector ثم jsQR. غير كده (كاميرا حيّة): واحد بس حسب المتاح.
+async function decodeQR(canvas, thorough = false) {
+  const viaNative = await detectQR(canvas);
+  if (viaNative) return viaNative;
+  const nativeSupported = typeof window !== "undefined" && "BarcodeDetector" in window;
+  if (nativeSupported && !thorough) return null;
+  try {
+    const jsQR = await loadJsQR();
+    const img = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
+    return jsQR(img.data, img.width, img.height)?.data || null;
+  } catch { return null; }
+}
+
+// ── استخراج محلي من نص (بدون API): أرقام / إيميل / موقع / سطور بعناوين / مطابقة قوائمك ──
+function extractFromText(raw, lists) {
+  const text = String(raw || "").replace(/[٠-٩]/g, c => AR_D.indexOf(c));
+  const out = {}; const flags = [];
+  // إيميل
+  const em = text.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+  if (em) out.email = em[0].toLowerCase();
+  const noEmail = text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, " ");
+  // موبايلات
+  const phones = [];
+  (noEmail.match(/(?:\+|00)?\d[\d\s\-.()]{8,18}\d/g) || []).forEach(c => {
+    const n = normEgPhone(c);
+    if (/^01[0125]\d{8}$/.test(n) && !phones.includes(n)) phones.push(n);
+  });
+  if (phones[0]) out.phone = phones[0];
+  if (phones[1]) out.phone2 = phones[1];
+  if (!out.phone) flags.push("phone_missing");
+  // موقع
+  const web = noEmail.match(/\b(?:https?:\/\/)?(?:www\.)?[a-z0-9-]{2,}(?:\.[a-z0-9-]{2,})*\.(?:com|net|org|eg|io|co|info|biz|edu|gov)(?:\/[^\s]*)?/i);
+  if (web) out.website = web[0].replace(/[.,;)]+$/, "");
+  // سطور بعناوين  (الاسم: ... / Company - ...)
+  const KEYS = [
+    ["name", /^(?:الاسم|اسم العميل|العميل|مقدم الطلب|name|customer(?: name)?|client|requester)$/i],
+    ["company", /^(?:الشركة|المنشأة|المستشفى|العيادة|company|organization|organisation|hospital|clinic)$/i],
+    ["jobText", /^(?:الوظيفة|المسمى الوظيفي|job(?: title)?|title|position)$/i],
+    ["address", /^(?:العنوان|address)$/i],
+    ["regionText", /^(?:المنطقة|المدينة|المحافظة|region|area|city)$/i],
+  ];
+  const tmp = {};
+  text.split(/\r?\n/).forEach(line => {
+    const m = line.match(/^\s*[-•*]?\s*([^:：\-–]{2,30}?)\s*[:：\-–]\s*(.+?)\s*$/);
+    if (!m) return;
+    const key = KEYS.find(([, re]) => re.test(m[1].trim()));
+    if (key && !tmp[key[0]]) tmp[key[0]] = m[2].trim();
+  });
+  if (tmp.name) out.name = tmp.name;
+  if (tmp.company) out.company = tmp.company;
+  if (tmp.address) out.address = tmp.address;
+  // اسم احتياطي: أول سطر قصير بدون أرقام/إيميل/نقطتين
+  if (!out.name) {
+    const guess = text.split(/\r?\n/).map(l => l.trim()).find(l => l && l.length <= 40 && !/[\d@:：\/]/.test(l) && l.split(/\s+/).length <= 4);
+    if (guess) out.name = guess;
+  }
+  // اسم الشهرة: لقب + أول اسم
+  if (out.name) {
+    const t = out.name.split(/\s+/);
+    out.nickname = /^(?:د|دكتور|دكتورة|أ|أستاذ|أستاذة|م|مهندس|مهندسة|dr|mr|mrs|ms|eng)\.?$/i.test(t[0]) && t[1] ? `${t[0]} ${t[1]}` : t[0];
+  }
+  // مطابقة القوائم (أطول تطابق)
+  const lower = text.toLowerCase();
+  const pick = (arr, hint) => {
+    const hay = (hint ? hint.toLowerCase() + " " : "") + lower;
+    return [...(arr || [])].sort((a, b) => b.length - a.length).find(x => x && hay.includes(x.toLowerCase())) || "";
+  };
+  const job = pick(lists.jobs, tmp.jobText); if (job) out.job = job;
+  const reg = pick(lists.regions, tmp.regionText); if (reg) out.region = reg;
+  const spec = pick(lists.specialties); if (spec) out.specialty = spec;
+  const act = pick(lists.activities); if (act) out.activity = act;
+  flags.push("name", "nickname");
+  return { fields: out, flags: [...new Set(flags)] };
+}
+
+// ── ماسح QR بالكاميرا ──
+function QRScanner({ onResult, onCancel, onError }) {
+  const videoRef = useRef(null);
+  useEffect(() => {
+    let stream = null, timer = null, stopped = false, working = false;
+    const canvas = document.createElement("canvas");
+    (async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error("no camera api");
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+        if (stopped) { stream.getTracks().forEach(t => t.stop()); return; }
+        const v = videoRef.current; v.srcObject = stream; await v.play();
+        timer = setInterval(async () => {
+          if (working || stopped || !v.videoWidth) return;
+          working = true;
+          const w = Math.min(640, v.videoWidth), h = Math.round(v.videoHeight * w / v.videoWidth);
+          canvas.width = w; canvas.height = h;
+          canvas.getContext("2d", { willReadFrequently: true }).drawImage(v, 0, 0, w, h);
+          const txt = await decodeQR(canvas);
+          working = false;
+          if (txt && !stopped) { stopped = true; clearInterval(timer); onResult(txt); }
+        }, 300);
+      } catch { onError("مقدرتش أفتح الكاميرا — اسمح للمتصفح بالوصول للكاميرا، أو استخدم «رفع صورة»."); }
+    })();
+    return () => { stopped = true; clearInterval(timer); stream?.getTracks().forEach(t => t.stop()); };
+  }, []); // eslint-disable-line
+  return (
+    <div>
+      <video ref={videoRef} playsInline muted style={{ width: "100%", maxHeight: 260, borderRadius: 10, background: "#000", objectFit: "cover" }} />
+      <div style={{ fontSize: 12, color: "#6B7280", margin: "6px 0" }}>وجّه الكاميرا ناحية الـ QR… هيتقرا تلقائياً.</div>
+      <button type="button" style={S.btnSecondary} onClick={onCancel}>إلغاء</button>
+    </div>
+  );
+}
+
 const QUICK_FLAG_LABELS = { phone: "الموبايل", phone2: "الرقم التاني", phone_missing: "الموبايل (مش موجود)", email: "الإيميل", website: "الموقع", name: "الاسم", nickname: "اسم الشهرة", job: "الوظيفة", specialty: "التخصص", activity: "النشاط", region: "المنطقة" };
 
 function StatsBar({ leads, messages, allLeads, closingCount, closingBase }) {
@@ -2287,57 +2549,6 @@ function CRMApp({ me, onSignOut }) {
   const filteredLeads = useMemo(
     () => stageFilters.length > 0 ? baseLeads : baseLeads.filter(l => l.stage !== "closing" && l.stage !== "no_current_need"),
     [baseLeads, stageFilters]);
-
-  const [quickBusy, setQuickBusy] = useState(false);
-  const quickFileRef = useRef(null);
-  const handleQuickFile = useCallback(async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setQuickBusy(true);
-    try {
-      const { canvas, base64 } = await prepareImage(file);
-      // 1) QR أولاً (مجاني وبدون API)
-      const qrText = await detectQR(canvas);
-      const qr = qrText ? parseContactQR(qrText) : null;
-      if (qr && (qr.phone || qr.email || qr.name)) {
-        const jobHit = qr.jobText ? jobs.find(j => j.name.trim().toLowerCase() === qr.jobText.trim().toLowerCase()) : null;
-        setModal({ type: "add-lead", data: {
-          name: qr.name || "", phone: qr.phone || "", phone2: qr.phone2 || "", email: qr.email || "",
-          company: qr.company || "", website: qr.website || "", address: qr.address || "",
-          job: jobHit?.name || "", owner_id: me?.id || "", _quick: "qr", _flags: qr.phone ? [] : ["phone_missing"],
-        } });
-        showToast("اتقرا الـ QR ✓ راجع البيانات");
-        return;
-      }
-      // 2) الكارت عن طريق الـ Edge Function
-      const { data, error } = await supabase.functions.invoke("card-extract", {
-        body: {
-          image_base64: base64, mime: "image/jpeg",
-          options: { jobs: jobs.map(j => j.name), specialties: specialties.map(x => x.name), activities: activities.map(x => x.name), regions: regions.map(r => r.name) },
-        },
-      });
-      if (error) {
-        let detail = error.message || "";
-        try { const body = await error.context?.json?.(); if (body?.error) detail = body.error; } catch { /* ignore */ }
-        const status = error.context?.status;
-        throw new Error((status ? `[${status}] ` : "") + detail);
-      }
-      if (data?.error) throw new Error(data.error);
-      const f = data.fields || {};
-      setModal({ type: "add-lead", data: {
-        nickname: f.nickname || "", name: f.name || "", phone: f.phone || "", phone2: f.phone2 || "",
-        email: f.email || "", job: f.job || "", specialty: f.specialty || "", activity: f.activity || "",
-        company: f.company || "", region: f.region || "", address: f.address || "", website: f.website || "",
-        owner_id: me?.id || "", _quick: "card", _flags: data.flags || [],
-      } });
-      showToast("تمت قراءة الكارت ✓ راجع البيانات");
-    } catch (err) {
-      console.error(err);
-      alert("تعذّرت قراءة الكارت\n\nالسبب: " + (err?.message || err));
-      showToast("تعذّرت قراءة الصورة", "error");
-    } finally { setQuickBusy(false); }
-  }, [jobs, specialties, activities, regions, me, showToast]);
 
   const saveLead = useCallback(async (form, selectedMsg) => {
     setSaving(true);
@@ -2696,19 +2907,9 @@ function CRMApp({ me, onSignOut }) {
           <button onClick={onSignOut} style={{ ...S.btnSecondary, padding: "3px 10px", fontSize: 12 }}>خروج</button>
         </div>
         {tab !== "settings" && tab !== "stock" && !(tab === "tasks" && !isAdmin) && (
-          <div style={{ display: "flex", gap: 8 }}>
-            {tab !== "tasks" && (
-              <>
-                <input ref={quickFileRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={handleQuickFile} />
-                <button style={{ ...S.btnSecondary, opacity: quickBusy ? 0.6 : 1 }} disabled={quickBusy} onClick={() => quickFileRef.current?.click()}>
-                  {quickBusy ? "⏳ جاري القراءة…" : "⚡ إضافة سريعة"}
-                </button>
-              </>
-            )}
-            <button style={S.btnPrimary} onClick={() => setModal({ type: tab === "tasks" ? "add-task" : "add-lead" })}>
-              {tab === "tasks" ? "+ مهمة جديدة" : "+ إضافة Lead"}
-            </button>
-          </div>
+          <button style={S.btnPrimary} onClick={() => setModal({ type: tab === "tasks" ? "add-task" : "add-lead" })}>
+            {tab === "tasks" ? "+ مهمة جديدة" : "+ إضافة Lead"}
+          </button>
         )}
       </div>
 
